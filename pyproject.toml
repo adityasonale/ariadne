@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragpipe"
+version = "0.1.0"
+description = "Local, production-grade RAG pipeline"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+api = ["fastapi>=0.110", "uvicorn>=0.29"]
+ingest = ["docling>=2.150"]   # install CUDA/MPS torch first
+
+[project.scripts]
+ragpipe = "src.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["src*"]
