@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ragpipe"
+name = "ariadne"
 version = "0.1.0"
 description = "Local, multi-user retrieval pipeline: relevant chunks with scores"
 requires-python = ">=3.10"
@@ -20,11 +20,11 @@ index = [                     # chunking, embedding, store, indexing, retrieval,
     "sentence-transformers>=3.0",
     "qdrant-client>=1.17,<1.18",   # keep in step with the shared qdrant/qdrant:v1.17.1 server
 ]
-api = ["ragpipe[index]", "fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]  # httpx: FastAPI TestClient
-all = ["ragpipe[ingest,index,api]"]
+api = ["ariadne[index]", "fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]  # httpx: FastAPI TestClient
+all = ["ariadne[ingest,index,api]"]
 
 [project.scripts]
-ragpipe = "src.cli:main"
+ariadne = "src.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["src*"]

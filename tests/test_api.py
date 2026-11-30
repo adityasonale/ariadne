@@ -47,7 +47,7 @@ class ApiTest(PipelineCase):
 
     def test_auth_errors(self) -> None:
         self.assertEqual(self.client.get("/documents").status_code, 401)
-        self.assertEqual(self.client.get("/documents", headers={"X-API-Key": "rp_wrong"}).status_code, 401)
+        self.assertEqual(self.client.get("/documents", headers={"X-API-Key": "ari_wrong"}).status_code, 401)
         self.assertEqual(self.client.get("/documents", headers=self.h("karen", "aditya")).status_code, 403)
         self.assertEqual(self.client.get("/documents", headers=self.h("karen", "nobody")).status_code, 404)
         with self.conn() as conn:

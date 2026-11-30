@@ -1,4 +1,4 @@
-# RAG Pipeline
+# Ariadne
 
 A local, multi-user retrieval pipeline for your own documents (built with 10-K filings in mind). Ask a question and get back the most relevant passages from your files, each with a relevance score, source file, page and section. Parsing, embedding, search and reranking run on your machine.
 
@@ -30,7 +30,7 @@ Each stage is a self-contained package in `src/` with one public interface file 
 
 - **Users** are people (`human`) or programs (`machine`, e.g. Karen).
 - Each document has an **owner** and a **visibility**: `private` (owner only) or `household` (everyone).
-- A machine acts for a person only if that person has **delegated** to it (`ragpipe users delegate karen mom`).
+- A machine acts for a person only if that person has **delegated** to it (`ariadne users delegate karen mom`).
 - **Guests** can search but can't add documents.
 - Every change is recorded in an audit log: who did it, and on whose behalf.
 
@@ -54,26 +54,26 @@ For a different CUDA version, or for CPU/Apple Silicon, edit the torch lines in 
 **Create the database and users:**
 
 ```bash
-ragpipe db migrate
-ragpipe users add aditya --role admin
-ragpipe users add mom
-ragpipe users add karen --kind machine
-ragpipe users delegate karen mom
+ariadne db migrate
+ariadne users add aditya --role admin
+ariadne users add mom
+ariadne users add karen --kind machine
+ariadne users delegate karen mom
 ```
 
 ## Usage
 
 ```bash
 # Put files under data/raw/ (one folder per person works well), then ingest and index
-ragpipe ingest --owner aditya --data-dir data/raw/aditya --index
-ragpipe ingest --owner mom --as karen --data-dir data/raw/mom --visibility household --index
+ariadne ingest --owner aditya --data-dir data/raw/aditya --index
+ariadne ingest --owner mom --as karen --data-dir data/raw/mom --visibility household --index
 
 # Search
-ragpipe retrieve "What was EBITDA in 2023?" --viewer aditya -k 5
+ariadne retrieve "What was EBITDA in 2023?" --viewer aditya -k 5
 python main.py --viewer aditya            # interactive query loop
 
 # Measure retrieval quality against a golden set
-ragpipe eval --viewer aditya --golden data/eval/golden.jsonl --details
+ariadne eval --viewer aditya --golden data/eval/golden.jsonl --details
 ```
 
 Rerunning `ingest`/`index` is cheap: unchanged files are skipped, and identical files owned by different people are parsed and embedded only once.
@@ -87,8 +87,8 @@ Rerunning `ingest`/`index` is cheap: unchanged files are skipped, and identical 
 ## HTTP API
 
 ```bash
-ragpipe keys create karen --label prod     # prints the key once
-ragpipe serve                              # http://127.0.0.1:8000, docs at /docs
+ariadne keys create karen --label prod     # prints the key once
+ariadne serve                              # http://127.0.0.1:8000, docs at /docs
 ```
 
 Send `X-API-Key: <key>` on every request. Add `X-Acting-As: <user>` to act for someone who has delegated to you.
@@ -108,19 +108,19 @@ curl -X POST localhost:8000/retrieve -H "X-API-Key: $KEY" -H "X-Acting-As: mom" 
 
 ## Configuration
 
-Defaults live in [src/config.py](src/config.py). You can override any setting with an environment variable named `RAGPIPE_<SECTION>__<FIELD>`, or put the same lines in a `.env` file at the project root (copy [.env.example](.env.example)). Use `.env` for machine-specific values such as local model folders:
+Defaults live in [src/config.py](src/config.py). You can override any setting with an environment variable named `ARIADNE_<SECTION>__<FIELD>`, or put the same lines in a `.env` file at the project root (copy [.env.example](.env.example)). Use `.env` for machine-specific values such as local model folders:
 
 | Variable | Default |
 |---|---|
-| `RAGPIPE_INGESTION__DATA_DIR` | `data/raw` |
-| `RAGPIPE_INGESTION__DEVICE` | `auto` (cuda → mps → cpu) |
-| `RAGPIPE_EMBEDDING__MODEL` | `BAAI/bge-base-en-v1.5` |
-| `RAGPIPE_RETRIEVAL__RERANKER` | `BAAI/bge-reranker-v2-m3` |
-| `RAGPIPE_QDRANT__URL` | `http://localhost:6333`; a folder path runs Qdrant embedded, without a server |
-| `RAGPIPE_QDRANT__COLLECTION` | `filings` |
-| `RAGPIPE_INGESTION__ARTIFACTS_PATH` | none: Docling downloads its models; set to a folder of pre-downloaded `<org>--<repo>` model folders |
+| `ARIADNE_INGESTION__DATA_DIR` | `data/raw` |
+| `ARIADNE_INGESTION__DEVICE` | `auto` (cuda → mps → cpu) |
+| `ARIADNE_EMBEDDING__MODEL` | `BAAI/bge-base-en-v1.5` |
+| `ARIADNE_RETRIEVAL__RERANKER` | `BAAI/bge-reranker-v2-m3` |
+| `ARIADNE_QDRANT__URL` | `http://localhost:6333`; a folder path runs Qdrant embedded, without a server |
+| `ARIADNE_QDRANT__COLLECTION` | `ariadne_chunks` |
+| `ARIADNE_INGESTION__ARTIFACTS_PATH` | none: Docling downloads its models; set to a folder of pre-downloaded `<org>--<repo>` model folders |
 
-Changing the embedding model or chunk size triggers a full re-index on the next `ragpipe index`. A model with a different vector size needs a new collection name.
+Changing the embedding model or chunk size triggers a full re-index on the next `ariadne index`. A model with a different vector size needs a new collection name.
 
 ## Development
 

@@ -68,7 +68,7 @@ def create_app(settings: Settings, services: Services | None = None, run_worker:
             if run_worker:
                 services.worker.stop()
 
-    app = FastAPI(title="ragpipe", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="ariadne", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
     app.state.services = services
     return app

@@ -1,7 +1,7 @@
 """SQLite connection helper and migration runner.
 
 Each file in migrations/ is NNNN_name.sql and ends with `PRAGMA user_version = N;`.
-`ragpipe db migrate` (or `migrate(path)`) applies the ones the database hasn't seen yet.
+`ariadne db migrate` (or `migrate(path)`) applies the ones the database hasn't seen yet.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
     check_same_thread is off so the API's worker and request threads can each open their own connection
     through this helper; a single connection must still not be shared between threads concurrently.
     """
-    hint = f"Create/update the schema first: ragpipe db migrate  (database: {db_path})"
+    hint = f"Create/update the schema first: ariadne db migrate  (database: {db_path})"
     if not db_path.exists():  # sqlite3.connect would silently create an empty file
         raise SchemaMissingError(f"Database {db_path} not found. {hint}")
     conn = sqlite3.connect(db_path, check_same_thread=False)

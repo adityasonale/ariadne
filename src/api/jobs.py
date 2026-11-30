@@ -159,7 +159,7 @@ class Worker:
             if self.sync_index is not None:
                 try:
                     self.sync_index()
-                except Exception as e:  # parsed fine; indexing can be retried by the next job or `ragpipe index`
+                except Exception as e:  # parsed fine; indexing can be retried by the next job or `ariadne index`
                     log.exception("Index sync failed after job %s", job["id"])
                     index_error = f"index sync failed: {type(e).__name__}: {e}"
             errors = [f"{p}: {e}" for p, e in report.failed.items()] + ([index_error] if index_error else [])

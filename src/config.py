@@ -1,4 +1,4 @@
-"""Single typed config. Override any field with RAGPIPE_<FIELD> env vars (nested: RAGPIPE_INGESTION__DEVICE=cuda),
+"""Single typed config. Override any field with ARIADNE_<FIELD> env vars (nested: ARIADNE_INGESTION__DEVICE=cuda),
 or put the same variables in a `.env` file at the project root (real environment variables win).
 Machine-specific values such as local model paths belong in `.env`; see `.env.example`."""
 
@@ -17,7 +17,7 @@ ENV_FILE = Path(__file__).resolve().parents[1] / ".env"   # project root, whatev
 class IngestionConfig(BaseModel):
     data_dir: Path = Path("data/raw")              # source files (searched recursively)
     parsed_dir: Path = Path("data/parsed")         # parse cache, keyed by content hash
-    db_path: Path = Path("data/rag.db")            # app database (`ragpipe db migrate` creates/updates it)
+    db_path: Path = Path("data/rag.db")            # app database (`ariadne db migrate` creates/updates it)
 
     # Docling settings
     device: Device = "auto"
@@ -48,7 +48,7 @@ class ChunkingConfig(BaseModel):
 
 class QdrantConfig(BaseModel):
     url: str = "http://localhost:6333"             # or ":memory:" / a local directory path (embedded mode)
-    collection: str = "filings"
+    collection: str = "ariadne_chunks"             # one collection for all owners; access is filtered per viewer
     timeout_s: float = 30.0
 
 
@@ -76,7 +76,7 @@ class EvalConfig(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="RAGPIPE_", env_nested_delimiter="__",
+    model_config = SettingsConfigDict(env_prefix="ARIADNE_", env_nested_delimiter="__",
                                       env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
     ingestion: IngestionConfig = IngestionConfig()

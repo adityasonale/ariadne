@@ -2,7 +2,7 @@
 
     python main.py --viewer aditya [--k 4] [--reindex]
 
-For everything else (users, keys, ingestion, eval, the API) use the CLI: `ragpipe --help`.
+For everything else (users, keys, ingestion, eval, the API) use the CLI: `ariadne --help`.
 """
 
 import argparse
@@ -45,7 +45,7 @@ def main():
         print("Syncing index...")
         print(create_indexer(settings, embedder=embedder, store=store).sync().summary())
     if store.count() == 0:
-        print("The index is empty. Ingest documents (`ragpipe ingest --owner <user> --index`) "
+        print("The index is empty. Ingest documents (`ariadne ingest --owner <user> --index`) "
               "or rerun with --reindex.")
         return
 

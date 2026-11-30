@@ -57,7 +57,7 @@ class QdrantStore:
             if existing != dim:
                 raise RuntimeError(
                     f"Collection '{self.collection}' holds {existing}-dim vectors but the embedder makes {dim}-dim "
-                    "ones. Use a new qdrant.collection (RAGPIPE_QDRANT__COLLECTION) or delete the old collection."
+                    "ones. Use a new qdrant.collection (ARIADNE_QDRANT__COLLECTION) or delete the old collection."
                 )
             return False
         log.info("Creating Qdrant collection %s (dim=%d)", self.collection, dim)

@@ -1,4 +1,4 @@
-"""Command-line entry point: `ragpipe db | users | keys | ingest | index | retrieve | eval | serve`
+"""Command-line entry point: `ariadne db | users | keys | ingest | index | retrieve | eval | serve`
 (or `python -m src.cli ...`). The CLI runs locally with direct database access, so it needs no API key."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from src.config import Settings, get_settings
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="ragpipe")
+    parser = argparse.ArgumentParser(prog="ariadne")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
 

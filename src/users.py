@@ -74,7 +74,7 @@ def require_can_read_as(conn: sqlite3.Connection, actor: User, viewer: User) -> 
 
 # --- API keys --------------------------------------------------------------
 
-KEY_PREFIX = "rp_"
+KEY_PREFIX = "ari_"
 
 
 def _hash_key(key: str) -> str:

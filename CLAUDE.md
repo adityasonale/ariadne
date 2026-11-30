@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project state
 
 - **Goal: return relevant chunks with their scores, nothing more.** There is deliberately no generation/LLM stage; do not add one. The final output is a ranked list of `RetrievedChunk`s.
-- `src/` is the `ragpipe` package (installed as the `src` package): ingestion, chunking, embedding, store, indexing, retrieval, eval, api.
+- `src/` is the `ariadne` package (installed as the `src` package): ingestion, chunking, embedding, store, indexing, retrieval, eval, api.
 - `legacy/` is the old LangChain + Chroma pipeline, kept for reference only. `main.py` (which imports legacy classes from `src.*`) and `requirements.txt` belong to that old flow. They are broken or stale; the entry point is `src/cli.py`.
 - `README.md` describes the original Chroma/Qwen pipeline and is out of date.
 
@@ -16,19 +16,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 pip install -e ".[all]"          # extras: ingest (docling), index (chunking/embedding/qdrant), api (fastapi)
 
-ragpipe db migrate                                    # create/upgrade data/rag.db (connect() refuses an outdated schema)
-ragpipe users add aditya --role admin                 # or: python -m src.cli ...
-ragpipe users add karen --kind machine
-ragpipe users delegate karen mom                      # karen may act for mom
-ragpipe keys create karen --label prod                # API key, printed once
-ragpipe ingest --owner mom --as karen [--data-dir D] [--visibility household] [--force] [--index]
-ragpipe index                                         # sync Qdrant with ingested documents
-ragpipe retrieve "query" --viewer aditya [-k 5]
-ragpipe eval --viewer aditya [--golden data/eval/golden.jsonl] [-k 5] [--details]
-ragpipe serve [--host --port]                         # API + background ingestion worker
+ariadne db migrate                                    # create/upgrade data/rag.db (connect() refuses an outdated schema)
+ariadne users add aditya --role admin                 # or: python -m src.cli ...
+ariadne users add karen --kind machine
+ariadne users delegate karen mom                      # karen may act for mom
+ariadne keys create karen --label prod                # API key, printed once
+ariadne ingest --owner mom --as karen [--data-dir D] [--visibility household] [--force] [--index]
+ariadne index                                         # sync Qdrant with ingested documents
+ariadne retrieve "query" --viewer aditya [-k 5]
+ariadne eval --viewer aditya [--golden data/eval/golden.jsonl] [-k 5] [--details]
+ariadne serve [--host --port]                         # API + background ingestion worker
 ```
 
-Qdrant is expected at `localhost:6333` (shared `qdrant/qdrant:v1.17.1` server; keep `qdrant-client` <1.18). Set `RAGPIPE_QDRANT__URL` to a directory path for embedded on-disk mode, or `:memory:`, when no server is running.
+Qdrant is expected at `localhost:6333` (shared `qdrant/qdrant:v1.17.1` server; keep `qdrant-client` <1.18). Set `ARIADNE_QDRANT__URL` to a directory path for embedded on-disk mode, or `:memory:`, when no server is running.
 
 Tests use stdlib `unittest` (pytest is not installed). They need no models and no Qdrant server: they use fakes from `tests/helpers.py` and in-memory Qdrant. The one Docling-structure test uses the cached bge tokenizer and skips if it is unavailable.
 
@@ -40,7 +40,7 @@ python -m unittest tests.test_store.StoreTest.test_copy_and_delete    # one test
 
 ## Configuration
 
-`src/config.py` holds one typed `Settings` (pydantic-settings) with sections ingestion, embedding, chunking, qdrant, retrieval, api, eval. Override any field with `RAGPIPE_<SECTION>__<FIELD>`, e.g. `RAGPIPE_INGESTION__DEVICE=cuda`, as a real environment variable or in `.env` at the project root (gitignored; template `.env.example`; real env vars win). On this machine `.env` points the embedder, reranker and Docling (`ingestion.artifacts_path`, folders named `<org>--<repo>`) at local copies in `D:/models`. Changing the embedder value, even from a Hugging Face id to a path of the same model, changes the index fingerprint and re-embeds everything. Defaults:
+`src/config.py` holds one typed `Settings` (pydantic-settings) with sections ingestion, embedding, chunking, qdrant, retrieval, api, eval. Override any field with `ARIADNE_<SECTION>__<FIELD>`, e.g. `ARIADNE_INGESTION__DEVICE=cuda`, as a real environment variable or in `.env` at the project root (gitignored; template `.env.example`; real env vars win). On this machine `.env` points the embedder, reranker and Docling (`ingestion.artifacts_path`, folders named `<org>--<repo>`) at local copies in `D:/models`. Changing the embedder value, even from a Hugging Face id to a path of the same model, changes the index fingerprint and re-embeds everything. Defaults:
 - data: `data/raw/` (sources, recursive), `data/parsed/` (parse cache), `data/rag.db`. `data/` is gitignored.
 - models: embedder `BAAI/bge-base-en-v1.5` (768-dim, query instruction prefix on queries only), reranker `BAAI/bge-reranker-v2-m3` (fp16 on CUDA, max 512 tokens). Both load lazily, by Hugging Face id unless `.env` gives a local path.
 - chunking: 480 tokens, counted with the embedder's tokenizer unless `chunking.tokenizer` is set.
