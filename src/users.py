@@ -1,7 +1,9 @@
-"""Principals (humans and machines), delegation, and the "may X act for Y" rule."""
+"""Principals (humans and machines), delegation, API keys, and the "may X act for Y" rules."""
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -53,6 +55,95 @@ def add_delegation(conn: sqlite3.Connection, delegate: User, on_behalf_of: User)
         )
 
 
+def _delegated(conn: sqlite3.Connection, actor: User, owner: User) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM delegations WHERE delegate_id = ? AND on_behalf_of = ?", (actor.id, owner.id)
+    ).fetchone() is not None
+
+
+def require_can_read_as(conn: sqlite3.Connection, actor: User, viewer: User) -> None:
+    """Raise PermissionError unless `actor` may read what `viewer` can see.
+
+    Like require_can_act_for, but guests may read (as themselves).
+    """
+    if not actor.active or not viewer.active:
+        raise PermissionError("User is disabled")
+    if actor.id != viewer.id and not _delegated(conn, actor, viewer):
+        raise PermissionError(f"{actor.name} may not act on behalf of {viewer.name}")
+
+
+# --- API keys --------------------------------------------------------------
+
+KEY_PREFIX = "rp_"
+
+
+def _hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class ApiKey:
+    id: str
+    user_id: str
+    label: str | None
+    created_at: str
+    last_used_at: str | None
+    revoked_at: str | None
+
+
+def create_api_key(conn: sqlite3.Connection, user: User, label: str | None = None) -> tuple[ApiKey, str]:
+    """Returns the key record and the plaintext key. Only the hash is stored; the plaintext is shown once."""
+    key = KEY_PREFIX + secrets.token_urlsafe(32)
+    kid = str(uuid.uuid4())
+    with conn:
+        conn.execute("INSERT INTO api_keys (id, user_id, key_hash, label) VALUES (?, ?, ?, ?)",
+                     (kid, user.id, _hash_key(key), label))
+        conn.execute("INSERT INTO audit_log (actor_id, action, target_type, target_id) VALUES (?, ?, ?, ?)",
+                     (user.id, "apikey.create", "api_key", kid))
+    return _get_key(conn, kid), key
+
+
+def _get_key(conn: sqlite3.Connection, key_id: str) -> ApiKey:
+    row = conn.execute(
+        "SELECT id, user_id, label, created_at, last_used_at, revoked_at FROM api_keys WHERE id = ?", (key_id,)
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"Unknown API key: {key_id}")
+    return ApiKey(**dict(row))
+
+
+def list_api_keys(conn: sqlite3.Connection, user: User | None = None) -> list[ApiKey]:
+    sql = "SELECT id, user_id, label, created_at, last_used_at, revoked_at FROM api_keys"
+    rows = conn.execute(sql + " WHERE user_id = ? ORDER BY created_at", (user.id,)).fetchall() if user else \
+        conn.execute(sql + " ORDER BY created_at").fetchall()
+    return [ApiKey(**dict(r)) for r in rows]
+
+
+def revoke_api_key(conn: sqlite3.Connection, key_id: str) -> None:
+    key = _get_key(conn, key_id)
+    with conn:
+        conn.execute("UPDATE api_keys SET revoked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') "
+                     "WHERE id = ? AND revoked_at IS NULL", (key_id,))
+        conn.execute("INSERT INTO audit_log (actor_id, action, target_type, target_id) VALUES (?, ?, ?, ?)",
+                     (key.user_id, "apikey.revoke", "api_key", key_id))
+
+
+def authenticate(conn: sqlite3.Connection, key: str) -> User:
+    """Return the active user owning `key`, or raise PermissionError."""
+    row = conn.execute(
+        "SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL", (_hash_key(key),)
+    ).fetchone()
+    if row is None:
+        raise PermissionError("Invalid API key")
+    user = get_user(conn, row["user_id"])
+    if not user.active:
+        raise PermissionError("User is disabled")
+    with conn:
+        conn.execute("UPDATE api_keys SET last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+                     (row["id"],))
+    return user
+
+
 def require_can_act_for(conn: sqlite3.Connection, actor: User, owner: User) -> None:
     """Raise PermissionError unless `actor` may write documents owned by `owner`.
 
@@ -65,8 +156,5 @@ def require_can_act_for(conn: sqlite3.Connection, actor: User, owner: User) -> N
         raise PermissionError("Guests are read-only")
     if actor.id == owner.id:
         return
-    delegated = conn.execute(
-        "SELECT 1 FROM delegations WHERE delegate_id = ? AND on_behalf_of = ?", (actor.id, owner.id)
-    ).fetchone()
-    if not delegated:
+    if not _delegated(conn, actor, owner):
         raise PermissionError(f"{actor.name} may not act on behalf of {owner.name}")

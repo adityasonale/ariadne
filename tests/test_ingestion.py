@@ -12,34 +12,12 @@ from pathlib import Path
 
 from src import users
 from src.config import IngestionConfig
-from src.db import SchemaMissingError, connect
-from src.ingestion import ParseResult, ingest, load_documents
+from src.db import LATEST_VERSION, SchemaMissingError, connect, migrate
+from src.ingestion import ingest, load_documents
 from src.ingestion.docling_parser import DoclingParser
-from src.models import Document
+from tests.helpers import FakeParser
 
 MIGRATION = Path(__file__).resolve().parents[1] / "migrations" / "0001_initial.sql"
-
-
-class FakeParser:
-    def __init__(self, fingerprint: str = "fake-1", fail_on: set[str] | None = None):
-        self._fingerprint = fingerprint
-        self.fail_on = fail_on or set()
-        self.calls: list[str] = []
-
-    @property
-    def fingerprint(self) -> str:
-        return self._fingerprint
-
-    def supports(self, path: Path) -> bool:
-        return path.suffix in {".txt", ".pdf"}
-
-    def parse(self, path: Path, doc_id: str) -> ParseResult:
-        self.calls.append(path.name)
-        if path.name in self.fail_on:
-            raise ValueError("corrupt file")
-        doc = Document(doc_id=doc_id, source=str(path), text=path.read_text(),
-                       metadata={"parser": self.fingerprint, "format": "txt", "pages": 1, "file_name": path.name})
-        return ParseResult(doc, native={"pages": 1})
 
 
 class Base(unittest.TestCase):
@@ -47,8 +25,7 @@ class Base(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         db = self.root / "rag.db"
-        with closing(sqlite3.connect(db)) as c:          # test setup applies the schema, as you would by hand
-            c.executescript(MIGRATION.read_text())
+        migrate(db)
         self.data = self.root / "raw"
         self.data.mkdir()
         self.cfg = IngestionConfig(data_dir=self.data, parsed_dir=self.root / "parsed", db_path=db)
@@ -175,7 +152,7 @@ class MultiUserTest(Base):
         self.assertEqual(len(r.parsed), 0)
         mom_docs = list(load_documents(self.cfg, "mom"))
         self.assertEqual([d.metadata["file_name"] for d in mom_docs], ["warranty.txt"])
-        self.assertTrue(mom_docs[0].source.endswith("mom/warranty.txt"))  # her own path, not aditya's
+        self.assertTrue(Path(mom_docs[0].source).as_posix().endswith("mom/warranty.txt"))  # her own path, not aditya's
         self.assertEqual(self.texts("aditya"), ["alpha", "bravo"])
         self.assertEqual(self.query("SELECT count(*) AS n FROM blobs")[0]["n"], 2)
 
@@ -254,11 +231,22 @@ class DbTest(unittest.TestCase):
             with self.assertRaises(SchemaMissingError):
                 connect(empty)
 
+    def test_migrate_upgrades_old_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "rag.db"
+            with closing(sqlite3.connect(db)) as c:   # 0001 applied by hand, before versions were recorded
+                c.executescript(MIGRATION.read_text().replace("PRAGMA user_version = 1;", ""))
+            with self.assertRaisesRegex(SchemaMissingError, "schema 1"):
+                connect(db)
+            self.assertEqual(migrate(db), ["0002_index_jobs.sql"])
+            self.assertEqual(migrate(db), [])                        # idempotent
+            with closing(connect(db)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], LATEST_VERSION)
+
     def test_foreign_keys_enforced(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             db = Path(d) / "rag.db"
-            with closing(sqlite3.connect(db)) as c:
-                c.executescript(MIGRATION.read_text())
+            migrate(db)
             with closing(connect(db)) as conn:
                 self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
                 with self.assertRaises(sqlite3.IntegrityError):

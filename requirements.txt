@@ -1,0 +1,11 @@
+# Everything, for a GPU machine:  pip install -r requirements.txt
+# Dependency versions live in pyproject.toml (extras: ingest, index, api, all); this file only adds
+# the CUDA build of torch, which PyPI doesn't serve on Windows. Change cu130 to match your driver
+# (see https://pytorch.org/get-started/locally/), or drop these lines for CPU/MPS.
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
+
+# The package itself with all extras: docling, sentence-transformers, qdrant-client (<1.18, in step with
+# the shared qdrant/qdrant:v1.17.1 server), fastapi, uvicorn.
+-e .[all]

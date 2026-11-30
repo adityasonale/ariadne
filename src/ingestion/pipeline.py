@@ -46,6 +46,7 @@ class IngestReport:
     failed: dict[str, str] = field(default_factory=dict)  # path -> error
     unsupported: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
+    document_ids: dict[str, str] = field(default_factory=dict)  # path -> documents.id, for every file recorded
     parse_seconds: float = 0.0
     total_seconds: float = 0.0
 
@@ -138,6 +139,7 @@ class _Run:
                 with self.conn:
                     records.touch_document(self.conn, doc["id"], st.st_size, st.st_mtime_ns, self.visibility)
             self.report.skipped.append(key)
+            self.report.document_ids[key] = doc["id"]
             return
 
         content_hash = file_hash(path)
@@ -145,6 +147,7 @@ class _Run:
             with self.conn:
                 records.touch_document(self.conn, doc["id"], st.st_size, st.st_mtime_ns, self.visibility)
             self.report.skipped.append(key)
+            self.report.document_ids[key] = doc["id"]
             return
 
         if not self.force and self._blob_is_current(content_hash):  # rule 3
@@ -168,6 +171,7 @@ class _Run:
                 records.audit(self.conn, self.actor.id, self.owner.id, "document.ingest_failed",
                               "document", doc_id, {"error": error})
             self.report.failed[key] = str(e)
+            self.report.document_ids[key] = doc_id
             return
         elapsed = time.perf_counter() - t0
 
@@ -194,6 +198,7 @@ class _Run:
         )
         records.audit(self.conn, self.actor.id, self.owner.id, action, "document", doc_id,
                       {"content_hash": content_hash, **detail})
+        self.report.document_ids[str(path)] = doc_id
 
     def _mark_missing_deleted(self, data_dir: Path, seen: set[str]) -> None:
         for doc in records.live_documents(self.conn, self.owner.id):

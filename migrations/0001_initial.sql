@@ -133,3 +133,5 @@ CREATE TABLE audit_log (
 );
 CREATE INDEX audit_actor  ON audit_log(actor_id, at);
 CREATE INDEX audit_target ON audit_log(target_type, target_id);
+
+PRAGMA user_version = 1;

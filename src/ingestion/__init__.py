@@ -1,6 +1,7 @@
-"""Parse source files into Documents (via Docling); track content hashes for incremental ingestion."""
+"""Parse source files into Documents (via Docling); track content hashes for incremental ingestion.
 
-from src.ingestion.base import ParseResult, Parser
-from src.ingestion.pipeline import IngestReport, ingest, load_documents
+Public surface: src/ingestion/interface.py (re-exported here). Other packages import only `src.ingestion`.
+"""
 
-__all__ = ["IngestReport", "ParseResult", "Parser", "ingest", "load_documents"]
+from src.ingestion.interface import *  # noqa: F403
+from src.ingestion.interface import __all__  # noqa: F401

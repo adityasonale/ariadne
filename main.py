@@ -1,53 +1,69 @@
-import os
-from src.ingestion  import Ingestion
-from src.chunking   import Chunking
-from src.indexing   import Indexing
-from src.retrieval  import Retrieval
-from src.generation import generate_answer
-from src.model      import get_llm_service
+"""Interactive retrieval loop: type queries, see the top chunks a user can see.
 
-DATA_DIR    = "./data"
-CHROMA_DIR  = "./chroma_db"
-COLLECTION  = "rag_pipeline"
-MODEL_PATH  = "/models/Instruct/Qwen2.5-0.5B-Instruct"
+    python main.py --viewer aditya [--k 4] [--reindex]
+
+For everything else (users, keys, ingestion, eval, the API) use the CLI: `ragpipe --help`.
+"""
+
+import argparse
+import logging
+
+from src.config import get_settings
+from src.embedding import create_embedder
+from src.indexing import create_indexer
+from src.retrieval import create_retriever
+from src.store import create_store
+
+
+def print_results(query, results):
+    print(f"\nTop {len(results)} chunks for: '{query}'")
+    for i, hit in enumerate(results, start=1):
+        chunk = hit.chunk
+        print("\n" + "-" * 60)
+        print(f"#{i} | Score: {hit.score:.4f} | "
+              f"Source: {chunk.metadata.get('file_name', 'unknown')} | "
+              f"Page: {chunk.page if chunk.page is not None else '?'} | "
+              f"Section: {chunk.section or '-'}")
+        print("-" * 60)
+        print(chunk.text)
+
 
 def main():
-    # Initialise LLM singleton before the query loop
-    print("Loading LLM...")
-    get_llm_service(MODEL_PATH)
+    parser = argparse.ArgumentParser(description="Retrieve the top-k chunks for a query.")
+    parser.add_argument("--viewer", required=True, help="user whose own + household documents are searched")
+    parser.add_argument("--k", type=int, default=4, help="number of chunks to return (default: 4)")
+    parser.add_argument("--reindex", action="store_true",
+                        help="sync the vector index with ingested documents before querying")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.WARNING)
 
-    # Build or load index
-    indexing = Indexing(CHROMA_DIR, COLLECTION)
-    if os.path.exists(CHROMA_DIR) and os.listdir(CHROMA_DIR):
-        print("Found existing index. Loading...")
-        vector_store = indexing.load_index()
-    else:
-        print("No index found. Building from scratch...")
-        documents    = Ingestion(DATA_DIR).load_text_files()
-        chunks       = Chunking().chunk_documents(documents)
-        vector_store = indexing.build_index(chunks)
+    settings = get_settings()
+    embedder = create_embedder(settings.embedding)          # one model, shared by indexing and retrieval
+    store = create_store(settings.qdrant)
 
-    # Query loop
-    print("\n" + "="*60)
-    print("RAG Pipeline ready. Type 'quit' to exit.")
-    print("="*60)
+    if args.reindex:
+        print("Syncing index...")
+        print(create_indexer(settings, embedder=embedder, store=store).sync().summary())
+    if store.count() == 0:
+        print("The index is empty. Ingest documents (`ragpipe ingest --owner <user> --index`) "
+              "or rerun with --reindex.")
+        return
 
-    retrieval = Retrieval()
+    print("\n" + "=" * 60)
+    print(f"Retrieval ready (viewer={args.viewer}, k={args.k}). Type 'quit' to exit.")
+    print("=" * 60)
+
+    retriever = create_retriever(settings, embedder=embedder, store=store)
     while True:
-        question = input("\nYour question: ").strip()
+        query = input("\nQuery: ").strip()
 
-        if question.lower() in ("quit", "exit", "q"):
+        if query.lower() in ("quit", "exit", "q"):
             break
-        if not question:
+        if not query:
             continue
 
-        results = retrieval.retrieve(vector_store, question, k=4)
-        answer  = generate_answer(results, question)
+        print_results(query, retriever.retrieve(query, args.viewer, k=args.k))
 
-        print("\n" + "="*60)
-        print("ANSWER:")
-        print("="*60)
-        print(answer)
 
 if __name__ == "__main__":
     main()

@@ -1,3 +1,3 @@
-"""rag-pipeline: a local, production-grade RAG pipeline (ingest -> chunk -> embed -> store -> retrieve -> generate)."""
+"""rag-pipeline: a local, production-grade RAG pipeline (ingest -> chunk -> embed -> store -> retrieve)."""
 
 __version__ = "0.1.0"

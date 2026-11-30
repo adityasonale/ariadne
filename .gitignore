@@ -1,3 +1,5 @@
 __pycache__/
 data/
 chroma_db/
+.venv/
+*.egg-info/

@@ -19,13 +19,19 @@ class Document(BaseModel):
 class Chunk(BaseModel):
     """A retrievable unit of a Document."""
 
-    chunk_id: str
+    chunk_id: str                    # f"{doc_id}:{index}"
     doc_id: str
+    index: int                       # position within the document, from 0
     text: str
     page: int | None = None
     section: str | None = None       # heading path, e.g. "Item 7 > Liquidity"
     parent_id: str | None = None     # for parent-child chunking
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def embed_text(self) -> str:
+        """What gets embedded: the heading path gives the chunk its context."""
+        return f"{self.section}\n{self.text}" if self.section else self.text
 
 
 class RetrievedChunk(BaseModel):

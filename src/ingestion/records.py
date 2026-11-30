@@ -58,6 +58,21 @@ def visible_documents(conn: sqlite3.Connection, viewer_id: str) -> list[sqlite3.
     ).fetchall()
 
 
+def ok_documents(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every owner's usable documents."""
+    return conn.execute("SELECT * FROM documents WHERE status = 'ok' ORDER BY created_at, id").fetchall()
+
+
+def listable_documents(conn: sqlite3.Connection, viewer_id: str) -> list[sqlite3.Row]:
+    """The viewer's own live documents (any status) plus household ones that are ok."""
+    return conn.execute(
+        """SELECT * FROM documents
+           WHERE (owner_id = :v AND status <> 'deleted') OR (visibility = 'household' AND status = 'ok')
+           ORDER BY (owner_id = :v) DESC, file_name, id""",
+        {"v": viewer_id},
+    ).fetchall()
+
+
 def save_document(
     conn: sqlite3.Connection, existing: sqlite3.Row | None, *, owner_id: str, ingested_by: str,
     file_name: str, source_uri: str, size: int, mtime_ns: int, status: str,

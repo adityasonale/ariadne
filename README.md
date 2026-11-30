@@ -1,83 +1,130 @@
 # RAG Pipeline
 
-A local Retrieval-Augmented Generation (RAG) pipeline that lets you query your own documents using a locally-running LLM. No external API calls — everything runs on your machine.
+A local, multi-user retrieval pipeline for your own documents (built with 10-K filings in mind). Ask a question and get back the most relevant passages from your files, each with a relevance score, source file, page and section. Parsing, embedding, search and reranking run on your machine.
+
+There is no answer generation: the pipeline's output is ranked chunks with scores. Clients such as Karen can pass these to their own LLM if they want written answers. Several people can share one install, and assistants can work on someone's behalf without seeing anyone else's private documents.
 
 ## How it works
 
 ```
-Documents (txt/pdf)
+Source files (pdf, docx, pptx, xlsx, html, md, csv, images, txt)
       │
       ▼
-  Ingestion          → loads files from ./data
-      │
+  Ingestion     Docling parses each file once (deduplicated by content hash; unchanged files skipped)
+      │         → per-owner document records (private or household) in SQLite
       ▼
-  Chunking           → splits text into 500-char overlapping chunks
-      │
+  Indexing      Chunking   structure-aware: heading path + page per chunk, ≤480 tokens
+      │         Embedding  dense (bge-base-en-v1.5) + sparse keyword vectors (BM25-style)
+      │         → Qdrant; only new or changed documents are processed
       ▼
-  Indexing           → embeds chunks with all-MiniLM-L6-v2, stores in ChromaDB
-      │
+  Retrieval     hybrid search (dense + keyword, fused with RRF), limited to what the user may see
+      │         → cross-encoder reranking (ms-marco-MiniLM)
       ▼
-  [persisted to ./chroma_db — skipped on subsequent runs]
-      │
-      ▼
-  Retrieval          → embeds user query, fetches top-k similar chunks
-      │
-      ▼
-  Generation         → builds prompt with retrieved context, runs Qwen2.5-0.5B-Instruct
-      │
-      ▼
-  Answer (grounded in your documents, with source citations)
+  Output        top k chunks: text, score (0–1), source file, page, section
+                via CLI · HTTP API · evaluation
 ```
 
-## Project structure
+Each stage is a self-contained package in `src/` with one public interface file (`src/<package>/interface.py`). Stages talk to each other only through those interfaces.
 
-```
-rag-pipeline/
-├── main.py              # Entry point — loads LLM, builds/loads index, runs query loop
-├── data/                # Drop your .txt or .pdf files here
-│   └── sample.txt       # Example knowledge base (Transformer architecture topics)
-├── chroma_db/           # Persisted vector store (auto-created on first run)
-└── src/
-    ├── ingestion.py     # Loads .txt and .pdf files into LangChain Documents
-    ├── chunking.py      # Splits documents with RecursiveCharacterTextSplitter
-    ├── indexing.py      # Embeds chunks and builds/loads the ChromaDB index
-    ├── retrieval.py     # Similarity search against the vector store
-    ├── generation.py    # Formats context + prompt, calls the LLM
-    └── model.py         # Loads Qwen2.5-0.5B-Instruct via HuggingFace Transformers
-```
+## Users and access
+
+- **Users** are people (`human`) or programs (`machine`, e.g. Karen).
+- Each document has an **owner** and a **visibility**: `private` (owner only) or `household` (everyone).
+- A machine acts for a person only if that person has **delegated** to it (`ragpipe users delegate karen mom`).
+- **Guests** can search but can't add documents.
+- Every change is recorded in an audit log: who did it, and on whose behalf.
 
 ## Setup
 
-**Models required (local paths, not downloaded automatically):**
-
-| Role | Model | Default path |
-|---|---|---|
-| LLM | Qwen2.5-0.5B-Instruct | `/models/Instruct/Qwen2.5-0.5B-Instruct` |
-| Embeddings | all-MiniLM-L6-v2 | `/models/embedding/all-MiniLM-L6-v2` |
-
-Update the paths in [main.py](main.py) (`MODEL_PATH`) and [src/indexing.py](src/indexing.py) (`EMBD_MODEL_PATH`) if yours differ.
-
-**Install dependencies:**
+**Requirements:** Python 3.10+, and a [Qdrant](https://qdrant.tech) 1.17 server at `localhost:6333`:
 
 ```bash
-pip install langchain langchain-community langchain-text-splitters \
-            chromadb sentence-transformers transformers torch pypdf
+docker run -d -p 6333:6333 -v qdrant_data:/qdrant/storage qdrant/qdrant:v1.17.1
+```
+
+**Install** (the requirements file installs CUDA torch first, then this package with all extras):
+
+```bash
+python -m venv .venv && .venv\Scripts\activate        # source .venv/bin/activate on Linux/macOS
+pip install -r requirements.txt
+```
+
+For a different CUDA version, or for CPU/Apple Silicon, edit the torch lines in `requirements.txt` first. Models download from Hugging Face on first use.
+
+**Create the database and users:**
+
+```bash
+ragpipe db migrate
+ragpipe users add aditya --role admin
+ragpipe users add mom
+ragpipe users add karen --kind machine
+ragpipe users delegate karen mom
 ```
 
 ## Usage
 
-1. Put your `.txt` or `.pdf` files in `./data/`
-2. Run:
-   ```bash
-   python main.py
-   ```
-3. On first run the index is built and persisted to `./chroma_db/`. Subsequent runs load it instantly.
-4. Type questions at the prompt. The pipeline retrieves the most relevant chunks and generates a grounded answer with source citations.
-5. Type `quit` to exit.
+```bash
+# Put files under data/raw/ (one folder per person works well), then ingest and index
+ragpipe ingest --owner aditya --data-dir data/raw/aditya --index
+ragpipe ingest --owner mom --as karen --data-dir data/raw/mom --visibility household --index
 
-## Key design decisions
+# Search
+ragpipe retrieve "What was EBITDA in 2023?" --viewer aditya -k 5
+python main.py --viewer aditya            # interactive query loop
 
-- **Local-only** — LLM and embedding model run entirely on-device (MPS/Apple Silicon by default; swap `device_map="mps"` to `"cuda"` or `"cpu"` in [src/model.py](src/model.py)).
-- **Grounded answers** — the prompt explicitly instructs the model to answer only from retrieved context and cite sources, reducing hallucination.
-- **Persistent index** — ChromaDB is written to disk so documents are only embedded once.
-- **Singleton LLM** — `get_llm_service()` in [src/model.py](src/model.py) loads the model once and reuses it across queries.
+# Measure retrieval quality against a golden set
+ragpipe eval --viewer aditya --golden data/eval/golden.jsonl --details
+```
+
+Rerunning `ingest`/`index` is cheap: unchanged files are skipped, and identical files owned by different people are parsed and embedded only once.
+
+**Golden set format** (`data/eval/golden.jsonl`, one question per line):
+
+```json
+{"question": "How much cash did Acme have at the end of 2023?", "relevant": [{"file_name": "acme-10k.pdf", "page": 41, "contains": "4.2 billion"}]}
+```
+
+## HTTP API
+
+```bash
+ragpipe keys create karen --label prod     # prints the key once
+ragpipe serve                              # http://127.0.0.1:8000, docs at /docs
+```
+
+Send `X-API-Key: <key>` on every request. Add `X-Acting-As: <user>` to act for someone who has delegated to you.
+
+| Endpoint | |
+|---|---|
+| `GET /health` | database and vector store status (no key needed) |
+| `GET /documents` | documents you can see |
+| `POST /retrieve` | `{"query": "...", "k": 5}` → top chunks |
+| `POST /ingest` | `{"path": "mom", "visibility": "household"}` → background job; `path` is relative to `data/raw` |
+| `GET /ingest/{job_id}` | job status, per file |
+
+```bash
+curl -X POST localhost:8000/retrieve -H "X-API-Key: $KEY" -H "X-Acting-As: mom" \
+     -H "Content-Type: application/json" -d '{"query": "when does the warranty expire"}'
+```
+
+## Configuration
+
+Defaults live in [src/config.py](src/config.py). You can override any setting with an environment variable named `RAGPIPE_<SECTION>__<FIELD>`:
+
+| Variable | Default |
+|---|---|
+| `RAGPIPE_INGESTION__DATA_DIR` | `data/raw` |
+| `RAGPIPE_INGESTION__DEVICE` | `auto` (cuda → mps → cpu) |
+| `RAGPIPE_EMBEDDING__MODEL` | `BAAI/bge-base-en-v1.5` |
+| `RAGPIPE_RETRIEVAL__RERANKER` | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| `RAGPIPE_QDRANT__URL` | `http://localhost:6333`; a folder path runs Qdrant embedded, without a server |
+| `RAGPIPE_QDRANT__COLLECTION` | `filings` |
+
+Changing the embedding model or chunk size triggers a full re-index on the next `ragpipe index`. A model with a different vector size needs a new collection name.
+
+## Development
+
+```bash
+python -m unittest              # no models or Qdrant server needed
+```
+
+`legacy/` holds the original LangChain + Chroma version of this project, kept for reference.
