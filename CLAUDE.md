@@ -6,15 +6,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **Goal: return relevant chunks with their scores, nothing more.** There is deliberately no generation/LLM stage; do not add one. The final output is a ranked list of `RetrievedChunk`s.
 - `src/` is the `ariadne` package (installed as the `src` package): ingestion, chunking, embedding, store, indexing, retrieval, eval, api.
-- `legacy/` is the old LangChain + Chroma pipeline, kept for reference only. `main.py` (which imports legacy classes from `src.*`) and `requirements.txt` belong to that old flow. They are broken or stale; the entry point is `src/cli.py`.
-- `README.md` describes the original Chroma/Qwen pipeline and is out of date.
+- `legacy/` is the old LangChain + Chroma pipeline, kept for reference only; nothing imports it.
+- The main entry point is `src/cli.py` (`ariadne` script). `main.py` is a small interactive retrieval loop on top of the new packages (`python main.py --viewer aditya [--k 4] [--reindex]`).
+- `README.md` is current: user-facing overview of the pipeline, users/access model and CLI.
 
 ## Commands
 
 ```bash
-# torch first, CUDA build (this machine: RTX 4060, CUDA 13):
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
-pip install -e ".[all]"          # extras: ingest (docling), index (chunking/embedding/qdrant), api (fastapi)
+pip install -r requirements.txt  # CUDA torch (cu130, this machine: RTX 4060) + `-e .[all]`
+# dependency versions live in pyproject.toml; extras: ingest (docling), index (chunking/embedding/qdrant), api (fastapi)
+ariadne users list
+ariadne keys list [user]
+ariadne keys revoke <key_id>
 
 ariadne db migrate                                    # create/upgrade data/rag.db (connect() refuses an outdated schema)
 ariadne users add aditya --role admin                 # or: python -m src.cli ...
