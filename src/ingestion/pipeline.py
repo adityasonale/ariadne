@@ -28,7 +28,7 @@ from src.ingestion import records
 from src.ingestion.base import Parser
 from src.ingestion.cache import ParseCache
 from src.models import Document
-from src.users import User, get_user, require_can_act_for
+from src.users import User, audit, get_user, require_can_act_for
 
 log = logging.getLogger(__name__)
 
@@ -135,24 +135,17 @@ class _Run:
         )
 
         if doc_current and doc["source_size"] == st.st_size and doc["source_mtime_ns"] == st.st_mtime_ns:  # rule 1
-            if self.visibility and self.visibility != doc["visibility"]:
-                with self.conn:
-                    records.touch_document(self.conn, doc["id"], st.st_size, st.st_mtime_ns, self.visibility)
-            self.report.skipped.append(key)
-            self.report.document_ids[key] = doc["id"]
+            self._skip(doc, key, st, touch=bool(self.visibility and self.visibility != doc["visibility"]))
             return
 
         content_hash = file_hash(path)
         if doc_current and doc["content_hash"] == content_hash:  # rule 2
-            with self.conn:
-                records.touch_document(self.conn, doc["id"], st.st_size, st.st_mtime_ns, self.visibility)
-            self.report.skipped.append(key)
-            self.report.document_ids[key] = doc["id"]
+            self._skip(doc, key, st, touch=True)
             return
 
         if not self.force and self._blob_is_current(content_hash):  # rule 3
             with self.conn:
-                self._save_ok(doc, path, st, content_hash, action="document.ingest", detail={"reused": True})
+                self._save_ok(doc, path, st, content_hash, detail={"reused": True})
             self.report.reused.append(key)
             return
 
@@ -168,8 +161,8 @@ class _Run:
                     source_uri=key, size=st.st_size, mtime_ns=st.st_mtime_ns, status="failed",
                     visibility=self.visibility, error=error,
                 )
-                records.audit(self.conn, self.actor.id, self.owner.id, "document.ingest_failed",
-                              "document", doc_id, {"error": error})
+                audit(self.conn, self.actor.id, self.owner.id, "document.ingest_failed",
+                      "document", doc_id, {"error": error})
             self.report.failed[key] = str(e)
             self.report.document_ids[key] = doc_id
             return
@@ -185,19 +178,27 @@ class _Run:
         with self.conn:
             records.upsert_blob(self.conn, content_hash, st.st_size, self.fingerprint,
                                 parsed.metadata.get("pages"), len(parsed.text), elapsed)
-            self._save_ok(doc, path, st, content_hash, action="document.ingest", detail={"parse_seconds": elapsed})
+            self._save_ok(doc, path, st, content_hash, detail={"parse_seconds": elapsed})
         self.report.parsed.append(key)
         self.report.parse_seconds += elapsed
         log.info("Parsed %s in %.2fs (%d chars)", path.name, elapsed, len(parsed.text))
 
-    def _save_ok(self, doc, path: Path, st, content_hash: str, action: str, detail: dict) -> None:
+    def _skip(self, doc: sqlite3.Row, key: str, st, touch: bool) -> None:
+        """Keep the existing document; `touch` refreshes its size/mtime (and visibility, if given)."""
+        if touch:
+            with self.conn:
+                records.touch_document(self.conn, doc["id"], st.st_size, st.st_mtime_ns, self.visibility)
+        self.report.skipped.append(key)
+        self.report.document_ids[key] = doc["id"]
+
+    def _save_ok(self, doc, path: Path, st, content_hash: str, detail: dict) -> None:
         doc_id = records.save_document(
             self.conn, doc, owner_id=self.owner.id, ingested_by=self.actor.id, file_name=path.name,
             source_uri=str(path), size=st.st_size, mtime_ns=st.st_mtime_ns, status="ok",
             content_hash=content_hash, visibility=self.visibility,
         )
-        records.audit(self.conn, self.actor.id, self.owner.id, action, "document", doc_id,
-                      {"content_hash": content_hash, **detail})
+        audit(self.conn, self.actor.id, self.owner.id, "document.ingest", "document", doc_id,
+              {"content_hash": content_hash, **detail})
         self.report.document_ids[str(path)] = doc_id
 
     def _mark_missing_deleted(self, data_dir: Path, seen: set[str]) -> None:
@@ -206,8 +207,8 @@ class _Run:
             if uri not in seen and Path(uri).is_relative_to(data_dir):
                 with self.conn:
                     records.mark_deleted(self.conn, doc["id"])
-                    records.audit(self.conn, self.actor.id, self.owner.id, "document.delete", "document", doc["id"],
-                                  {"reason": "source file missing"})
+                    audit(self.conn, self.actor.id, self.owner.id, "document.delete", "document", doc["id"],
+                          {"reason": "source file missing"})
                 self.report.deleted.append(uri)
 
 

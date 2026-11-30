@@ -22,7 +22,7 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(self.store.ensure_collection(self.e.dim))
 
     def put(self, d: StoredDocument, texts: list[str]) -> None:
-        chunks = [Chunk(chunk_id=f"x:{i}", doc_id="x", index=i, text=t, page=i + 1) for i, t in enumerate(texts)]
+        chunks = [Chunk(doc_id="x", index=i, text=t, page=i + 1) for i, t in enumerate(texts)]
         self.store.put_document(d, chunks, self.e.embed_documents(texts), self.e.sparse_documents(texts))
 
     def search(self, query: str, viewer: str, limit: int = 10):

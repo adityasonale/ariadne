@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import re
-from dataclasses import dataclass
 from typing import Any
 
 _HEADER = "section_header"
@@ -21,30 +20,23 @@ _TITLE_THEN_QUOTE = re.compile(r"^(?P<title>.*?\S)\s+(?P<quote>[\"“].+)$")
 _MIN_QUOTE_WORDS = 4                                              # shorter quoted parts are part of the title
 
 
-@dataclass
-class RawChunk:
-    text: str
-    page: int | None
-    section: str | None
-
-
 class DoclingChunker:
     def __init__(self, tokenizer: Any):
         from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 
         self._chunker = HybridChunker(tokenizer=tokenizer, merge_peers=True)
 
-    def chunk(self, native: dict[str, Any]) -> list[RawChunk]:
+    def chunk(self, native: dict[str, Any]) -> list[tuple[str, int | None, str | None]]:
+        """(text, page, section) per non-empty chunk."""
         from docling_core.types.doc import DoclingDocument
 
         doc = DoclingDocument.model_validate(merge_epigraphs(native))
         out = []
         for c in self._chunker.chunk(dl_doc=doc):
             text = c.text.strip()
-            if not text:
-                continue
-            headings = getattr(c.meta, "headings", None) or []
-            out.append(RawChunk(text=text, page=_first_page(c.meta), section=" > ".join(headings) or None))
+            if text:
+                headings = getattr(c.meta, "headings", None) or []
+                out.append((text, _first_page(c.meta), " > ".join(headings) or None))
         return out
 
 

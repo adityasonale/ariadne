@@ -12,8 +12,7 @@ import math
 def recall_at_k(ranked: list[set[int]], n_targets: int, k: int) -> float:
     if n_targets == 0:
         return 0.0
-    found = set().union(*ranked[:k]) if ranked[:k] else set()
-    return len(found) / n_targets
+    return len(set().union(*ranked[:k])) / n_targets
 
 
 def hit_at_k(ranked: list[set[int]], k: int) -> float:

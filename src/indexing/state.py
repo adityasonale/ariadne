@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from src.db import NOW
+
 
 def all_states(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     return {r["document_id"]: r for r in conn.execute("SELECT * FROM index_state").fetchall()}
@@ -22,11 +24,11 @@ def find_donor(conn: sqlite3.Connection, content_hash: str, fingerprint: str, ex
 def record(conn: sqlite3.Connection, document_id: str, content_hash: str, fingerprint: str,
            visibility: str, n_chunks: int) -> None:
     conn.execute(
-        """INSERT INTO index_state (document_id, content_hash, fingerprint, visibility, n_chunks)
+        f"""INSERT INTO index_state (document_id, content_hash, fingerprint, visibility, n_chunks)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT (document_id) DO UPDATE SET content_hash = excluded.content_hash,
              fingerprint = excluded.fingerprint, visibility = excluded.visibility, n_chunks = excluded.n_chunks,
-             indexed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')""",
+             indexed_at = {NOW}""",
         (document_id, content_hash, fingerprint, visibility, n_chunks),
     )
 

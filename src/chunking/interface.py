@@ -43,15 +43,12 @@ class Chunker:
 
             if self._structured is None:
                 self._structured = DoclingChunker(self._tokenizer)
-            raw = [(c.text, c.page, c.section) for c in self._structured.chunk(native)]
+            raw = self._structured.chunk(native)
         else:
             raw = [(t, None, None) for t in split_text(document.text, self.config.max_tokens,
                                                        self._tokenizer.count_tokens)]
-        return [
-            Chunk(chunk_id=f"{document.doc_id}:{i}", doc_id=document.doc_id, index=i,
-                  text=text, page=page, section=section)
-            for i, (text, page, section) in enumerate(raw)
-        ]
+        return [Chunk(doc_id=document.doc_id, index=i, text=text, page=page, section=section)
+                for i, (text, page, section) in enumerate(raw)]
 
 
 def create_chunker(config: ChunkingConfig, embedding_model: str) -> Chunker:

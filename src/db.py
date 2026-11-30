@@ -11,6 +11,7 @@ import sqlite3
 from pathlib import Path
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
+NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"   # SQL expression: current time as ISO-8601 UTC text
 
 
 class SchemaMissingError(RuntimeError):

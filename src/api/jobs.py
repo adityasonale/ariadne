@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from src.config import IngestionConfig
-from src.db import connect
+from src.db import NOW, connect
+from src.users import audit
 
 log = logging.getLogger(__name__)
 
-_NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
 _NOW_MS = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
 _MAX_ERROR = 2000
 
@@ -44,11 +44,7 @@ def enqueue(conn: sqlite3.Connection, requested_by: str, acting_as: str, params:
     with conn:
         conn.execute("INSERT INTO jobs (id, requested_by, acting_as, priority, params) VALUES (?, ?, ?, ?, ?)",
                      (job_id, requested_by, acting_as, priority, json.dumps(params)))
-        conn.execute(
-            "INSERT INTO audit_log (actor_id, acting_as, action, target_type, target_id, detail) "
-            "VALUES (?, ?, 'job.create', 'job', ?, ?)",
-            (requested_by, None if acting_as == requested_by else acting_as, job_id, json.dumps(params)),
-        )
+        audit(conn, requested_by, acting_as, "job.create", "job", job_id, params)
     return job_id
 
 
@@ -90,7 +86,7 @@ def claim_next(conn: sqlite3.Connection) -> sqlite3.Row | None:
 
 def _finish(conn: sqlite3.Connection, job_id: str, status: str, error: str | None) -> None:
     with conn:
-        conn.execute(f"UPDATE jobs SET status = ?, error = ?, finished_at = {_NOW} WHERE id = ?",
+        conn.execute(f"UPDATE jobs SET status = ?, error = ?, finished_at = {NOW} WHERE id = ?",
                      (status, error[:_MAX_ERROR] if error else None, job_id))
 
 

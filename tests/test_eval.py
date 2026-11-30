@@ -13,7 +13,7 @@ from src.models import Chunk, RetrievedChunk
 
 
 def hit(file_name: str, text: str = "", page: int | None = None) -> RetrievedChunk:
-    return RetrievedChunk(chunk=Chunk(chunk_id="c", doc_id="d", index=0, text=text, page=page,
+    return RetrievedChunk(chunk=Chunk(doc_id="d", index=0, text=text, page=page,
                                       metadata={"file_name": file_name}), score=1.0)
 
 

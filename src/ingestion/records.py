@@ -1,16 +1,14 @@
-"""Reads and writes of the `blobs`, `documents` and `audit_log` tables used by ingestion.
+"""Reads and writes of the `blobs` and `documents` tables used by ingestion.
 
 Callers own the transaction (`with conn:`); these functions don't commit.
 """
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import uuid
-from typing import Any
 
-_NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+from src.db import NOW
 
 
 # --- blobs -----------------------------------------------------------------
@@ -29,7 +27,7 @@ def upsert_blob(
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (content_hash) DO UPDATE SET
               size_bytes = excluded.size_bytes, parser = excluded.parser, pages = excluded.pages,
-              n_chars = excluded.n_chars, parse_seconds = excluded.parse_seconds, parsed_at = {_NOW}""",
+              n_chars = excluded.n_chars, parse_seconds = excluded.parse_seconds, parsed_at = {NOW}""",
         (content_hash, size_bytes, parser, pages, n_chars, parse_seconds),
     )
 
@@ -112,18 +110,5 @@ def touch_document(
 
 
 def mark_deleted(conn: sqlite3.Connection, doc_id: str) -> None:
-    conn.execute(f"UPDATE documents SET status = 'deleted', deleted_at = {_NOW} WHERE id = ?", (doc_id,))
+    conn.execute(f"UPDATE documents SET status = 'deleted', deleted_at = {NOW} WHERE id = ?", (doc_id,))
 
-
-# --- audit -----------------------------------------------------------------
-
-def audit(
-    conn: sqlite3.Connection, actor_id: str, owner_id: str, action: str,
-    target_type: str | None = None, target_id: str | None = None, detail: dict[str, Any] | None = None,
-) -> None:
-    conn.execute(
-        """INSERT INTO audit_log (actor_id, acting_as, action, target_type, target_id, detail)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (actor_id, None if owner_id == actor_id else owner_id, action, target_type, target_id,
-         json.dumps(detail) if detail else None),
-    )

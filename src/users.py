@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
+
+from src.db import NOW
 
 Kind = Literal["human", "machine"]
 Role = Literal["admin", "member", "guest", "service"]
@@ -64,12 +67,34 @@ def _delegated(conn: sqlite3.Connection, actor: User, owner: User) -> bool:
 def require_can_read_as(conn: sqlite3.Connection, actor: User, viewer: User) -> None:
     """Raise PermissionError unless `actor` may read what `viewer` can see.
 
-    Like require_can_act_for, but guests may read (as themselves).
+    Rules: both active; acting for yourself is allowed, acting for someone else needs an explicit
+    delegation row (admins included). Guests may read (as themselves).
     """
     if not actor.active or not viewer.active:
         raise PermissionError("User is disabled")
     if actor.id != viewer.id and not _delegated(conn, actor, viewer):
         raise PermissionError(f"{actor.name} may not act on behalf of {viewer.name}")
+
+
+def require_can_act_for(conn: sqlite3.Connection, actor: User, owner: User) -> None:
+    """Raise PermissionError unless `actor` may write documents owned by `owner`:
+    the read rules, and guests own nothing."""
+    require_can_read_as(conn, actor, owner)
+    if owner.role == "guest" or actor.role == "guest":
+        raise PermissionError("Guests are read-only")
+
+
+def audit(
+    conn: sqlite3.Connection, actor_id: str, acting_as: str, action: str,
+    target_type: str | None = None, target_id: str | None = None, detail: dict[str, Any] | None = None,
+) -> None:
+    """Record a write in audit_log; `acting_as` is stored as NULL when it is the actor. Doesn't commit."""
+    conn.execute(
+        """INSERT INTO audit_log (actor_id, acting_as, action, target_type, target_id, detail)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (actor_id, None if acting_as == actor_id else acting_as, action, target_type, target_id,
+         json.dumps(detail) if detail else None),
+    )
 
 
 # --- API keys --------------------------------------------------------------
@@ -98,8 +123,7 @@ def create_api_key(conn: sqlite3.Connection, user: User, label: str | None = Non
     with conn:
         conn.execute("INSERT INTO api_keys (id, user_id, key_hash, label) VALUES (?, ?, ?, ?)",
                      (kid, user.id, _hash_key(key), label))
-        conn.execute("INSERT INTO audit_log (actor_id, action, target_type, target_id) VALUES (?, ?, ?, ?)",
-                     (user.id, "apikey.create", "api_key", kid))
+        audit(conn, user.id, user.id, "apikey.create", "api_key", kid)
     return _get_key(conn, kid), key
 
 
@@ -122,10 +146,8 @@ def list_api_keys(conn: sqlite3.Connection, user: User | None = None) -> list[Ap
 def revoke_api_key(conn: sqlite3.Connection, key_id: str) -> None:
     key = _get_key(conn, key_id)
     with conn:
-        conn.execute("UPDATE api_keys SET revoked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') "
-                     "WHERE id = ? AND revoked_at IS NULL", (key_id,))
-        conn.execute("INSERT INTO audit_log (actor_id, action, target_type, target_id) VALUES (?, ?, ?, ?)",
-                     (key.user_id, "apikey.revoke", "api_key", key_id))
+        conn.execute(f"UPDATE api_keys SET revoked_at = {NOW} WHERE id = ? AND revoked_at IS NULL", (key_id,))
+        audit(conn, key.user_id, key.user_id, "apikey.revoke", "api_key", key_id)
 
 
 def authenticate(conn: sqlite3.Connection, key: str) -> User:
@@ -139,22 +161,5 @@ def authenticate(conn: sqlite3.Connection, key: str) -> User:
     if not user.active:
         raise PermissionError("User is disabled")
     with conn:
-        conn.execute("UPDATE api_keys SET last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
-                     (row["id"],))
+        conn.execute(f"UPDATE api_keys SET last_used_at = {NOW} WHERE id = ?", (row["id"],))
     return user
-
-
-def require_can_act_for(conn: sqlite3.Connection, actor: User, owner: User) -> None:
-    """Raise PermissionError unless `actor` may write documents owned by `owner`.
-
-    Rules: both active; guests own nothing; acting for yourself is allowed,
-    acting for someone else needs an explicit delegation row (admins included).
-    """
-    if not actor.active or not owner.active:
-        raise PermissionError("User is disabled")
-    if owner.role == "guest" or actor.role == "guest":
-        raise PermissionError("Guests are read-only")
-    if actor.id == owner.id:
-        return
-    if not _delegated(conn, actor, owner):
-        raise PermissionError(f"{actor.name} may not act on behalf of {owner.name}")
