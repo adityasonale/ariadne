@@ -16,7 +16,8 @@ from src.models import Chunk, Document
 
 __all__ = ["Chunker", "Tokenizer", "create_chunker"]
 
-VERSION = "chunk-v1"   # bump when chunking logic changes: it is part of the index fingerprint
+VERSION = "chunk-v2"   # bump when chunking logic changes: it is part of the index fingerprint
+# v2: epigraphs Docling labelled as headings are merged back into the text
 
 
 class Tokenizer(Protocol):

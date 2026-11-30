@@ -1,4 +1,6 @@
-"""Single typed config. Override any field with RAGPIPE_<FIELD> env vars (nested: RAGPIPE_INGESTION__DEVICE=cuda)."""
+"""Single typed config. Override any field with RAGPIPE_<FIELD> env vars (nested: RAGPIPE_INGESTION__DEVICE=cuda),
+or put the same variables in a `.env` file at the project root (real environment variables win).
+Machine-specific values such as local model paths belong in `.env`; see `.env.example`."""
 
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Device = Literal["auto", "cuda", "mps", "cpu"]
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"   # project root, whatever the working directory
 
 
 class IngestionConfig(BaseModel):
@@ -21,6 +24,9 @@ class IngestionConfig(BaseModel):
     num_threads: int = 4
     do_ocr: bool = False                           # born-digital PDFs don't need OCR; images always get it
     table_mode: Literal["accurate", "fast"] = "accurate"
+    # folder with pre-downloaded Docling models, laid out as <org>--<repo> (e.g. docling-project--docling-models);
+    # None = Docling downloads them into the Hugging Face cache on first use
+    artifacts_path: Path | None = None
 
 
 class EmbeddingConfig(BaseModel):
@@ -53,8 +59,10 @@ class RetrievalConfig(BaseModel):
     candidates: int = 40                           # floor, for small k
     candidates_per_k: int = 3                      # pool grows with k so reranking can still select, not just reorder
     max_candidates: int = 300                      # ceiling, bounds reranking time
-    reranker: str | None = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # None disables reranking
+    reranker: str | None = "BAAI/bge-reranker-v2-m3"  # HF id or local path; None disables reranking
     reranker_device: Device = "auto"
+    reranker_max_length: int = 512                 # query + chunk tokens; chunks are <=480, longer input costs time
+    reranker_batch_size: int = 16
 
 
 class ApiConfig(BaseModel):
@@ -68,7 +76,8 @@ class EvalConfig(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="RAGPIPE_", env_nested_delimiter="__")
+    model_config = SettingsConfigDict(env_prefix="RAGPIPE_", env_nested_delimiter="__",
+                                      env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
     ingestion: IngestionConfig = IngestionConfig()
     embedding: EmbeddingConfig = EmbeddingConfig()

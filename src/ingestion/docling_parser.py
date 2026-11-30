@@ -92,6 +92,8 @@ class DoclingParser:
         def pipeline_options(ocr: bool) -> Any:
             opts = PdfPipelineOptions()
             opts.accelerator_options = accel
+            if c.artifacts_path is not None:   # local models instead of Hugging Face downloads
+                opts.artifacts_path = c.artifacts_path
             opts.do_ocr = ocr
             opts.do_table_structure = True
             opts.table_structure_options.mode = (

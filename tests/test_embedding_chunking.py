@@ -89,6 +89,57 @@ class ChunkerTest(unittest.TestCase):
         self.assertEqual(c.model_copy(update={"section": "Item 7 > Liquidity"}).embed_text, "Item 7 > Liquidity\nx")
 
 
+class EpigraphTest(unittest.TestCase):
+    """Epigraphs Docling labelled as headings are merged back into the text (cases seen in a real book)."""
+
+    @staticmethod
+    def doc(*items: tuple[str, str]) -> dict:
+        texts = [{"self_ref": f"#/texts/{i}", "label": label, "text": text, "orig": text,
+                  **({"level": 1} if label == "section_header" else {})}
+                 for i, (label, text) in enumerate(items)]
+        return {"texts": texts, "groups": [], "body": {"children": [{"$ref": f"#/texts/{i}"} for i in range(len(texts))]}}
+
+    def merged(self, *items: tuple[str, str]) -> list[tuple[str, str]]:
+        from src.chunking.docling_chunker import merge_epigraphs
+
+        return [(t["label"], t["text"]) for t in merge_epigraphs(self.doc(*items))["texts"]]
+
+    def test_quote_heading_becomes_text(self) -> None:
+        self.assertEqual(
+            self.merged(("section_header", "Batman & Robin (1997 Motion Picture)"),
+                        ("section_header", '"This is why Superman works alone."'),
+                        ("text", "-Batman (George Clooney) Because the film...")),
+            [("section_header", "Batman & Robin (1997 Motion Picture)"),
+             ("text", '"This is why Superman works alone."'),
+             ("text", "-Batman (George Clooney) Because the film...")])
+
+    def test_title_with_attached_quote_is_split(self) -> None:
+        self.assertEqual(
+            self.merged(("section_header", 'Batman Forever (1995 Motion Picture) "I\'ll bring the wine. '
+                                           'You bring your scarred psyche."'),
+                        ("text", "-Dr. Chase Meridian (Nicole Kidman) When Tim Burton...")),
+            [("section_header", "Batman Forever (1995 Motion Picture)"),
+             ("text", '"I\'ll bring the wine. You bring your scarred psyche." '
+                      "-Dr. Chase Meridian (Nicole Kidman) When Tim Burton...")])
+
+    def test_quote_fragments_become_text(self) -> None:
+        for fragment in ['physically. God, h-how I envy him-how I hate him." -Hugo Strange in Batman #11',
+                         'Batman."']:
+            self.assertEqual(self.merged(("section_header", fragment))[0][0], "text", fragment)
+
+    def test_real_headings_kept(self) -> None:
+        for heading in ['The "Superstitious, Cowardly Lot"', "Why the Mask?", "The Trauma"]:
+            self.assertEqual(self.merged(("section_header", heading), ("text", "Body text."))[0],
+                             ("section_header", heading))
+
+    def test_input_not_modified(self) -> None:
+        from src.chunking.docling_chunker import merge_epigraphs
+
+        doc = self.doc(("section_header", '"A quote."'))
+        merge_epigraphs(doc)
+        self.assertEqual(doc["texts"][0]["label"], "section_header")
+
+
 class DoclingChunkingTest(unittest.TestCase):
     """Structure-aware path, with a DoclingDocument built in code and the real bge tokenizer (if cached)."""
 

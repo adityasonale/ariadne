@@ -18,7 +18,7 @@ Source files (pdf, docx, pptx, xlsx, html, md, csv, images, txt)
       │         → Qdrant; only new or changed documents are processed
       ▼
   Retrieval     hybrid search (dense + keyword, fused with RRF), limited to what the user may see
-      │         → cross-encoder reranking (ms-marco-MiniLM)
+      │         → cross-encoder reranking (bge-reranker-v2-m3)
       ▼
   Output        top k chunks: text, score (0–1), source file, page, section
                 via CLI · HTTP API · evaluation
@@ -108,16 +108,17 @@ curl -X POST localhost:8000/retrieve -H "X-API-Key: $KEY" -H "X-Acting-As: mom" 
 
 ## Configuration
 
-Defaults live in [src/config.py](src/config.py). You can override any setting with an environment variable named `RAGPIPE_<SECTION>__<FIELD>`:
+Defaults live in [src/config.py](src/config.py). You can override any setting with an environment variable named `RAGPIPE_<SECTION>__<FIELD>`, or put the same lines in a `.env` file at the project root (copy [.env.example](.env.example)). Use `.env` for machine-specific values such as local model folders:
 
 | Variable | Default |
 |---|---|
 | `RAGPIPE_INGESTION__DATA_DIR` | `data/raw` |
 | `RAGPIPE_INGESTION__DEVICE` | `auto` (cuda → mps → cpu) |
 | `RAGPIPE_EMBEDDING__MODEL` | `BAAI/bge-base-en-v1.5` |
-| `RAGPIPE_RETRIEVAL__RERANKER` | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| `RAGPIPE_RETRIEVAL__RERANKER` | `BAAI/bge-reranker-v2-m3` |
 | `RAGPIPE_QDRANT__URL` | `http://localhost:6333`; a folder path runs Qdrant embedded, without a server |
 | `RAGPIPE_QDRANT__COLLECTION` | `filings` |
+| `RAGPIPE_INGESTION__ARTIFACTS_PATH` | none: Docling downloads its models; set to a folder of pre-downloaded `<org>--<repo>` model folders |
 
 Changing the embedding model or chunk size triggers a full re-index on the next `ragpipe index`. A model with a different vector size needs a new collection name.
 

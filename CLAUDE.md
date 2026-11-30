@@ -40,9 +40,9 @@ python -m unittest tests.test_store.StoreTest.test_copy_and_delete    # one test
 
 ## Configuration
 
-`src/config.py` holds one typed `Settings` (pydantic-settings) with sections ingestion, embedding, chunking, qdrant, retrieval, api, eval. Override any field with `RAGPIPE_<SECTION>__<FIELD>`, e.g. `RAGPIPE_INGESTION__DEVICE=cuda`. Defaults:
+`src/config.py` holds one typed `Settings` (pydantic-settings) with sections ingestion, embedding, chunking, qdrant, retrieval, api, eval. Override any field with `RAGPIPE_<SECTION>__<FIELD>`, e.g. `RAGPIPE_INGESTION__DEVICE=cuda`, as a real environment variable or in `.env` at the project root (gitignored; template `.env.example`; real env vars win). On this machine `.env` points the embedder, reranker and Docling (`ingestion.artifacts_path`, folders named `<org>--<repo>`) at local copies in `D:/models`. Changing the embedder value, even from a Hugging Face id to a path of the same model, changes the index fingerprint and re-embeds everything. Defaults:
 - data: `data/raw/` (sources, recursive), `data/parsed/` (parse cache), `data/rag.db`. `data/` is gitignored.
-- models: embedder `BAAI/bge-base-en-v1.5` (768-dim, query instruction prefix on queries only), reranker `cross-encoder/ms-marco-MiniLM-L-6-v2`. Both load lazily from the local HF cache.
+- models: embedder `BAAI/bge-base-en-v1.5` (768-dim, query instruction prefix on queries only), reranker `BAAI/bge-reranker-v2-m3` (fp16 on CUDA, max 512 tokens). Both load lazily, by Hugging Face id unless `.env` gives a local path.
 - chunking: 480 tokens, counted with the embedder's tokenizer unless `chunking.tokenizer` is set.
 
 ## Architecture
@@ -93,7 +93,7 @@ One Qdrant collection. Each point is a chunk of a *document* (not a blob), with 
 ### Embedding and chunking
 
 - Sparse vectors are BM25-style with hashed terms (blake2b → uint32, no vocabulary). Documents get tf saturation; queries get weight 1 per term.
-- Chunking uses Docling `HybridChunker` on the native dict, giving heading path → `Chunk.section` and page → `Chunk.page`. Plain text (no native) is packed paragraph → sentence → word to the token budget.
+- Chunking uses Docling `HybridChunker` on the native dict, giving heading path → `Chunk.section` and page → `Chunk.page`. First, `merge_epigraphs` (`chunking/docling_chunker.py`) turns epigraphs that Docling labelled as headings (chapter-opening quotes) back into text, and splits `Title "quote…"` headings, keeping the title. Plain text (no native) is packed paragraph → sentence → word to the token budget.
 - `Chunk.embed_text` (section + text) is what gets embedded and reranked.
 
 ### Retrieval (`src/retrieval/`)
@@ -101,7 +101,7 @@ One Qdrant collection. Each point is a chunk of a *document* (not a blob), with 
 1. Embed the query, dense and sparse.
 2. Run hybrid search for a candidate pool of `min(max(candidates, candidates_per_k × k), max_candidates)`, never below k (defaults: 40, 3, 300). The pool grows with k so the reranker still selects from more than k chunks.
 3. Dedupe the same `(content_hash, chunk index)`, keeping the viewer's own copy.
-4. Rerank with the cross-encoder (sigmoid scores, 0–1) and return the top k.
+4. Rerank with the cross-encoder (`bge-reranker-v2-m3`, sigmoid scores, 0–1) and return the top k.
 
 Retrieval checks that the viewer is active. *Who may retrieve as the viewer* is the caller's check.
 
