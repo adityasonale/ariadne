@@ -1,8 +1,9 @@
 """Background ingestion jobs: the API enqueues, one worker thread drains the `jobs` table.
 
 Order: higher priority first; then the owner served least recently (so one owner's bulk upload can't starve
-another's); then oldest. Each job ingests a folder for its owner and then syncs the vector index.
-Jobs left 'running' by a crash are re-queued when the worker starts.
+another's); then oldest. Each job ingests a folder for its owner, or named uploaded files (params {"files": [...]}),
+and then syncs the vector index. Jobs left 'running' by a crash are re-queued when the worker starts.
+`request_sync()` asks for an index sync without a job (after a deletion or visibility change).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any
 
 from src.config import IngestionConfig
 from src.db import NOW, connect
+from src.ingestion import upload_dir
 from src.users import audit
 
 log = logging.getLogger(__name__)
@@ -101,6 +103,7 @@ class Worker:
         self.config, self.ingest, self.sync_index, self.poll_s = config, ingest, sync_index, poll_s
         self._wake = threading.Event()
         self._stop = threading.Event()
+        self._sync_wanted = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -120,17 +123,29 @@ class Worker:
     def notify(self) -> None:
         self._wake.set()
 
+    def request_sync(self) -> None:
+        """Sync the index soon, even if no job is queued."""
+        if self.sync_index is not None:
+            self._sync_wanted.set()
+            self._wake.set()
+
     def run_pending(self) -> int:
-        """Run queued jobs until none are left. Returns how many ran."""
+        """Run queued jobs until none are left, then any requested sync. Returns how many jobs ran."""
         ran = 0
         while not self._stop.is_set():
             with closing(connect(self.config.db_path)) as conn:
                 job = claim_next(conn)
                 if job is None:
-                    return ran
+                    break
                 self._run(conn, job)
             ran += 1
+        if self._sync_wanted.is_set() and not self._stop.is_set():
+            self._sync()
         return ran
+
+    def _sync(self) -> None:
+        self._sync_wanted.clear()   # before syncing: a request arriving during the sync gets its own
+        self.sync_index()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -143,18 +158,24 @@ class Worker:
 
     def _run(self, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
         params = json.loads(job["params"] or "{}")
-        log.info("Job %s: ingest %r for %s", job["id"], params.get("path", ""), job["acting_as"])
+        what = params.get("files") or params.get("path", "")
+        log.info("Job %s: ingest %r for %s", job["id"], what, job["acting_as"])
         try:
-            folder = resolve_job_path(self.config.data_dir, params.get("path", ""))
+            files = params.get("files")
+            if files is not None:   # uploads: named files in the owner's upload folder
+                folder, extra = upload_dir(self.config, job["acting_as"]), {"files": files}
+            else:
+                folder, extra = resolve_job_path(self.config.data_dir, params.get("path", "")), {}
             report = self.ingest(
                 self.config.model_copy(update={"data_dir": folder}), owner=job["acting_as"],
                 ingested_by=job["requested_by"], visibility=params.get("visibility"), force=params.get("force", False),
+                **extra,
             )
             self._record_items(conn, job["id"], report)
             index_error = None
             if self.sync_index is not None:
                 try:
-                    self.sync_index()
+                    self._sync()
                 except Exception as e:  # parsed fine; indexing can be retried by the next job or `ariadne index`
                     log.exception("Index sync failed after job %s", job["id"])
                     index_error = f"index sync failed: {type(e).__name__}: {e}"

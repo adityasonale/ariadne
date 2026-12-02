@@ -85,7 +85,8 @@ class PipelineCase(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.data = self.root / "raw"
         self.data.mkdir()
-        self.cfg = IngestionConfig(data_dir=self.data, parsed_dir=self.root / "parsed", db_path=self.root / "rag.db")
+        self.cfg = IngestionConfig(data_dir=self.data, parsed_dir=self.root / "parsed", db_path=self.root / "rag.db",
+                                   uploads_dir=self.root / "uploads")
         migrate(self.cfg.db_path)
         with closing(connect(self.cfg.db_path)) as conn:
             self.aditya = users.create_user(conn, "aditya", "human", "admin")

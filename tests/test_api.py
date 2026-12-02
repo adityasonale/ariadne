@@ -99,6 +99,118 @@ class ApiTest(PipelineCase):
         self.assertIn("bad.txt", job["error"])
         self.assertEqual({i["file_name"]: i["status"] for i in job["items"]}, {"bad.txt": "failed", "good.txt": "done"})
 
+    # --- uploads, deletion, visibility -------------------------------------------
+
+    def upload(self, who: str, name: str, text: str, acting_as: str | None = None, run: bool = True, **form):
+        r = self.client.post("/documents", files={"file": (name, text.encode())},
+                             data={k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in form.items()},
+                             headers=self.h(who, acting_as))
+        if r.status_code == 202 and run:
+            self.worker.run_pending()
+        return r
+
+    def retrieve_files(self, who: str, query: str) -> list[str]:
+        r = self.client.post("/retrieve", json={"query": query, "k": 10}, headers=self.h(who))
+        return [c["file_name"] for c in r.json()["chunks"]]
+
+    def test_upload_is_pending_then_parsed_and_indexed(self) -> None:
+        r = self.upload("aditya", "notes.txt", "Boiler service is due in October.", run=False)
+        self.assertEqual(r.status_code, 202, r.text)
+        doc = r.json()["document"]
+        self.assertEqual((doc["file_name"], doc["status"], doc["visibility"]), ("notes.txt", "pending", "private"))
+        self.assertTrue((self.cfg.uploads_dir / self.aditya.id / "notes.txt").is_file())
+
+        self.worker.run_pending()
+        job = self.client.get(f"/ingest/{r.json()['job_id']}", headers=self.h("aditya")).json()
+        self.assertEqual(job["status"], "done", job)
+        self.assertEqual([(i["document_id"], i["status"]) for i in job["items"]], [(doc["id"], "done")])
+        docs = self.client.get("/documents", headers=self.h("aditya")).json()["documents"]
+        self.assertEqual([(d["id"], d["status"]) for d in docs], [(doc["id"], "ok")])
+        self.assertEqual(self.retrieve_files("aditya", "boiler service"), ["notes.txt"])
+        self.assertEqual(self.retrieve_files("mom", "boiler service"), [])
+
+    def test_upload_name_conflict_and_replace(self) -> None:
+        first = self.upload("aditya", "plan.txt", "Paint the fence in spring.").json()["document"]
+        r = self.upload("aditya", "plan.txt", "Replace the gutters in autumn.")
+        self.assertEqual(r.status_code, 409)
+        r = self.upload("aditya", "plan.txt", "Replace the gutters in autumn.", replace=True)
+        self.assertEqual(r.status_code, 202, r.text)
+        self.assertEqual(r.json()["document"]["id"], first["id"])
+        r = self.client.post("/retrieve", json={"query": "fence gutters", "k": 10}, headers=self.h("aditya"))
+        texts = [c["text"] for c in r.json()["chunks"]]
+        self.assertEqual(len(texts), 1, texts)              # the old content's chunk is gone
+        self.assertIn("gutters", texts[0])
+
+    def test_upload_rejections(self) -> None:
+        self.assertEqual(self.upload("aditya", "tool.exe", "x").status_code, 415)
+        for bad in (".hidden.txt", "con.txt", "a:b.txt", ""):
+            self.assertIn(self.upload("aditya", bad, "x").status_code, (400, 422), bad)
+        self.assertEqual(self.upload("guest", "g.txt", "x").status_code, 403)
+        self.assertEqual(self.upload("karen", "k.txt", "x", acting_as="aditya").status_code, 403)
+        self.app.state.services.max_upload_bytes = 10
+        self.assertEqual(self.upload("aditya", "big.txt", "x" * 100_000).status_code, 413)
+        self.assertEqual(self.upload("aditya", "big2.txt", "x" * 100).status_code, 413)   # caught while copying
+        self.assertEqual(list((self.cfg.uploads_dir / self.aditya.id).iterdir()), [])     # no temp files left
+
+    def test_upload_path_in_name_is_reduced_to_base_name(self) -> None:
+        r = self.upload("aditya", "../../evil.txt", "x")
+        self.assertEqual(r.status_code, 202, r.text)
+        self.assertEqual(r.json()["document"]["file_name"], "evil.txt")
+        self.assertTrue((self.cfg.uploads_dir / self.aditya.id / "evil.txt").is_file())
+
+    def test_delete_applies_before_index_sync(self) -> None:
+        doc = self.upload("karen", "receipt.txt", "Fridge receipt from the appliance store.", acting_as="mom",
+                          visibility="household").json()["document"]
+        self.assertEqual(self.retrieve_files("aditya", "fridge receipt"), ["receipt.txt"])
+        # aditya sees it (household) but doesn't own it
+        self.assertEqual(self.client.delete(f"/documents/{doc['id']}", headers=self.h("aditya")).status_code, 403)
+        self.assertEqual(self.client.delete("/documents/nope", headers=self.h("mom")).status_code, 404)
+
+        r = self.client.delete(f"/documents/{doc['id']}", headers=self.h("karen", "mom"))
+        self.assertEqual(r.json(), {"id": doc["id"], "status": "deleted", "source_removed": True})
+        self.assertFalse((self.cfg.uploads_dir / self.mom.id / "receipt.txt").exists())
+        self.assertEqual(self.retrieve_files("aditya", "fridge receipt"), [])   # worker hasn't synced yet
+        self.assertEqual(self.client.get("/documents", headers=self.h("mom")).json()["documents"], [])
+        self.assertEqual(self.client.delete(f"/documents/{doc['id']}", headers=self.h("mom")).status_code, 404)
+
+        self.worker.run_pending()   # the requested sync drops the points
+        with self.conn() as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM index_state WHERE document_id = ?", (doc["id"],)).fetchone())
+        # the name is free again
+        self.assertEqual(self.upload("mom", "receipt.txt", "New fridge receipt.").status_code, 202)
+
+    def test_delete_folder_document_removes_its_file(self) -> None:
+        path = self.write("a/old.txt", "Old insurance policy.")
+        self.ingest_job("aditya", "a")
+        doc_id = self.client.get("/documents", headers=self.h("aditya")).json()["documents"][0]["id"]
+        r = self.client.delete(f"/documents/{doc_id}", headers=self.h("aditya"))
+        self.assertTrue(r.json()["source_removed"])
+        self.assertFalse(path.exists())
+        self.ingest_job("aditya", "a")   # it doesn't come back
+        self.assertEqual(self.client.get("/documents", headers=self.h("aditya")).json()["documents"], [])
+
+    def test_visibility_change_applies_before_index_sync(self) -> None:
+        doc = self.upload("mom", "recipe.txt", "Lentil soup recipe from grandma.").json()["document"]
+        self.assertEqual(self.retrieve_files("aditya", "lentil soup"), [])
+        r = self.client.patch(f"/documents/{doc['id']}", json={"visibility": "household"}, headers=self.h("mom"))
+        self.assertEqual(r.json()["visibility"], "household", r.text)
+        self.worker.run_pending()
+        self.assertEqual(self.retrieve_files("aditya", "lentil soup"), ["recipe.txt"])
+
+        self.assertEqual(self.client.patch(f"/documents/{doc['id']}", json={"visibility": "private"},
+                                           headers=self.h("aditya")).status_code, 403)
+        self.assertEqual(self.client.patch(f"/documents/{doc['id']}", json={"visibility": "public"},
+                                           headers=self.h("mom")).status_code, 422)
+        r = self.client.patch(f"/documents/{doc['id']}", json={"visibility": "private"},
+                              headers=self.h("karen", "mom"))
+        self.assertEqual(r.json()["visibility"], "private")
+        self.assertEqual(self.retrieve_files("aditya", "lentil soup"), [])     # before the sync
+        self.assertEqual(self.retrieve_files("mom", "lentil soup"), ["recipe.txt"])
+        with self.conn() as conn:
+            actions = [row["action"] for row in conn.execute(
+                "SELECT action FROM audit_log WHERE target_id = ? ORDER BY id", (doc["id"],))]
+        self.assertEqual(actions, ["document.upload", "document.ingest", "document.visibility", "document.visibility"])
+
     def test_fair_order_and_crash_recovery(self) -> None:
         from src.api.jobs import claim_next, enqueue, requeue_interrupted
 

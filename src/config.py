@@ -17,6 +17,7 @@ ENV_FILE = Path(__file__).resolve().parents[1] / ".env"   # project root, whatev
 class IngestionConfig(BaseModel):
     data_dir: Path = Path("data/raw")              # source files (searched recursively)
     parsed_dir: Path = Path("data/parsed")         # parse cache, keyed by content hash
+    uploads_dir: Path = Path("data/uploads")       # files sent to POST /documents, as <owner id>/<file name>
     db_path: Path = Path("data/rag.db")            # app database (`ariadne db migrate` creates/updates it)
 
     # Docling settings
@@ -69,6 +70,7 @@ class ApiConfig(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8000
     worker_poll_s: float = 2.0                     # ingestion worker: how often to look for queued jobs
+    max_upload_mb: int = 200                       # POST /documents body limit
 
 
 class EvalConfig(BaseModel):

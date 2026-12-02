@@ -103,14 +103,19 @@ One Qdrant collection. Each point is a chunk of a *document* (not a blob), with 
 
 1. Embed the query, dense and sparse.
 2. Run hybrid search for a candidate pool of `min(max(candidates, candidates_per_k × k), max_candidates)`, never below k (defaults: 40, 3, 300). The pool grows with k so the reranker still selects from more than k chunks.
-3. Dedupe the same `(content_hash, chunk index)`, keeping the viewer's own copy.
+3. Drop hits whose document is no longer readable per SQLite (deleted, or made private since the last sync). Then dedupe the same `(content_hash, chunk index)`, keeping the viewer's own copy.
 4. Rerank with the cross-encoder (`bge-reranker-v2-m3`, sigmoid scores, 0–1) and return the top k.
 
 Retrieval checks that the viewer is active. *Who may retrieve as the viewer* is the caller's check.
 
 ### API (`src/api/`)
 
-Endpoints: `/health` (no auth), `/documents`, `/retrieve`, and `POST /ingest` → 202 job. `path` is relative to `data_dir` and must stay inside it. `GET /ingest/{job_id}` returns the job.
+Endpoints: `/health` (no auth), `GET /documents`, `/retrieve`, and `POST /ingest` → 202 job. `path` is relative to `data_dir` and must stay inside it. `GET /ingest/{job_id}` returns the job.
+
+Single-document changes go through ingestion (`src/ingestion/manage.py`), for the document's owner or their delegate:
+- `POST /documents` (multipart, one file): `save_upload` stores it at `uploads_dir/<owner id>/<name>` (atomic write via a dot-prefixed temp file) and creates a `pending` document row immediately. The returned job has params `{"files": [name]}`; the worker ingests just those files (`ingest(..., files=)`, no missing-file deletion). A same-name upload gets 409 unless `replace`, which keeps the document id. The size limit is checked on Content-Length (middleware) and again while copying.
+- `DELETE /documents/{id}` marks the document deleted and unlinks its source file if it is under `data_dir` or `uploads_dir`. `PATCH /documents/{id}` sets visibility. Both call `worker.request_sync()`.
+- The documents table is authoritative. `Retriever` drops hits that `readable_document_ids` no longer allows, so a delete or a switch to private applies before Qdrant syncs.
 
 One worker thread drains `jobs`, ordered by priority, then the owner served least recently (millisecond `started_at`), then oldest. Each job runs `ingest` followed by `Indexer.sync`, and writes `job_items`. Jobs left `running` after a crash are re-queued at startup. Routes read their services from `request.app.state.services`. Keep FastAPI dependency aliases at module level: with `from __future__ import annotations`, FastAPI can't resolve function-local ones.
 

@@ -7,7 +7,8 @@ Skip rules, cheapest first:
   2. content hash unchanged (file only touched/copied)                              -> update metadata, skip
   3. content already parsed by the current parser (any owner's copy)                -> link to that blob, no parse
 Otherwise the file is parsed. Failures are recorded and retried on the next run.
-Documents of this owner under the folder whose file has disappeared are marked deleted.
+Documents of this owner under the folder whose file has disappeared are marked deleted (folder runs only;
+a run over named `files` touches nothing else).
 """
 
 from __future__ import annotations
@@ -77,12 +78,15 @@ def ingest(
     visibility: Visibility | None = None,
     parser: Parser | None = None,
     force: bool = False,
+    files: list[str] | None = None,
 ) -> IngestReport:
     """Ingest everything under `config.data_dir` as documents owned by `owner`.
 
     owner / ingested_by: user name or id; ingested_by defaults to owner and needs a delegation otherwise.
     visibility: for new documents (default 'private'); when given, also applied to existing ones.
     force: re-parse every file.
+    files: only these paths (relative to data_dir); files that no longer exist are skipped, and documents
+        missing from the folder are left alone.
     """
     if parser is None:
         from src.ingestion.docling_parser import DoclingParser
@@ -95,7 +99,10 @@ def ingest(
         actor = get_user(conn, ingested_by or owner)
         require_can_act_for(conn, actor, owner_u)
         run = _Run(conn, ParseCache(config.parsed_dir), parser, owner_u, actor, visibility, force)
-        run.ingest_dir(config.data_dir.resolve())
+        if files is None:
+            run.ingest_dir(config.data_dir.resolve())
+        else:
+            run.ingest_files(config.data_dir.resolve(), files)
     run.report.total_seconds = time.perf_counter() - start
     return run.report
 
@@ -120,6 +127,19 @@ class _Run:
             seen.add(str(path))
             self._ingest_file(path)
         self._mark_missing_deleted(data_dir, seen)
+
+    def ingest_files(self, data_dir: Path, files: list[str]) -> None:
+        for name in files:
+            path = (data_dir / name).resolve()
+            if not path.is_relative_to(data_dir):
+                raise ValueError(f"file outside the data directory: {name}")
+            if not path.is_file():   # removed since the job was queued (e.g. the document was deleted)
+                log.info("File gone, skipping: %s", name)
+                continue
+            if not self.parser.supports(path):
+                self.report.unsupported.append(str(path))
+                continue
+            self._ingest_file(path)
 
     def _blob_is_current(self, content_hash: str | None) -> bool:
         if not content_hash:

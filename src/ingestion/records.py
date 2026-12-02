@@ -5,6 +5,7 @@ Callers own the transaction (`with conn:`); these functions don't commit.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 
@@ -112,3 +113,22 @@ def touch_document(
 def mark_deleted(conn: sqlite3.Connection, doc_id: str) -> None:
     conn.execute(f"UPDATE documents SET status = 'deleted', deleted_at = {NOW} WHERE id = ?", (doc_id,))
 
+
+
+def get_document(conn: sqlite3.Connection, doc_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+
+
+def set_visibility(conn: sqlite3.Connection, doc_id: str, visibility: str) -> None:
+    conn.execute("UPDATE documents SET visibility = ? WHERE id = ?", (visibility, doc_id))
+
+
+def readable_ids(conn: sqlite3.Connection, viewer_id: str, doc_ids: list[str]) -> set[str]:
+    """Those of `doc_ids` the viewer may read right now: ok, and their own or household."""
+    rows = conn.execute(
+        """SELECT id FROM documents
+           WHERE id IN (SELECT value FROM json_each(?))
+             AND status = 'ok' AND (owner_id = ? OR visibility = 'household')""",
+        (json.dumps(doc_ids), viewer_id),
+    ).fetchall()
+    return {r["id"] for r in rows}

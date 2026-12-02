@@ -97,6 +97,9 @@ Send `X-API-Key: <key>` on every request. Add `X-Acting-As: <user>` to act for s
 |---|---|
 | `GET /health` | database and vector store status (no key needed) |
 | `GET /documents` | documents you can see |
+| `POST /documents` | upload one file (multipart: `file`, optional `visibility`, `replace`, `priority`) → background job plus the new document, `pending` until parsed |
+| `PATCH /documents/{id}` | `{"visibility": "household"}` → the document; owner (or their delegate) only |
+| `DELETE /documents/{id}` | delete a document; owner (or their delegate) only |
 | `POST /retrieve` | `{"query": "...", "k": 5}` → top chunks |
 | `POST /ingest` | `{"path": "mom", "visibility": "household"}` → background job; `path` is relative to `data/raw` |
 | `GET /ingest/{job_id}` | job status, per file |
@@ -104,7 +107,13 @@ Send `X-API-Key: <key>` on every request. Add `X-Acting-As: <user>` to act for s
 ```bash
 curl -X POST localhost:8000/retrieve -H "X-API-Key: $KEY" -H "X-Acting-As: mom" \
      -H "Content-Type: application/json" -d '{"query": "when does the warranty expire"}'
+curl -X POST localhost:8000/documents -H "X-API-Key: $KEY" -H "X-Acting-As: mom" \
+     -F file=@warranty.pdf -F visibility=household
 ```
+
+Uploads are stored in `data/uploads/<owner id>/`, limited to 200 MB (`ARIADNE_API__MAX_UPLOAD_MB`). Uploading a name that already exists is refused unless `replace=true`, which keeps the document id and re-parses the new content.
+
+Deleting a document also deletes its source file if that file is in `data/raw` or `data/uploads`, so it doesn't come back on the next ingest. A file elsewhere (ingested from the CLI with `--data-dir`) is kept, and ingesting that folder again restores the document. Deletions and visibility changes apply to the very next search. The vector index catches up in the background.
 
 ## Configuration
 

@@ -7,13 +7,16 @@ import sqlite3
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
 from src.api import jobs
 from src.api.auth import Principal, resolve
 from src.db import connect
-from src.ingestion import list_visible_documents
+from src.ingestion import (DocumentRecord, SourceFileError, UnsupportedFileType, UploadTooLarge, delete_document,
+                           list_visible_documents, save_upload, set_visibility)
+
+Visibility = Literal["private", "household"]
 
 
 class RetrieveRequest(BaseModel):
@@ -35,8 +38,12 @@ class ChunkOut(BaseModel):
 class IngestRequest(BaseModel):
     path: str = ""                                    # folder relative to the server's data_dir
     force: bool = False
-    visibility: Literal["private", "household"] | None = None
+    visibility: Visibility | None = None
     priority: int = Field(default=0, ge=-10, le=10)
+
+
+class DocumentPatch(BaseModel):
+    visibility: Visibility
 
 
 # --- dependencies ------------------------------------------------------------
@@ -72,6 +79,35 @@ def writer(conn: Conn, key: ApiKeyHeader = None, acting_as: ActingAsHeader = Non
 Reader = Annotated[Principal, Depends(reader)]
 Writer = Annotated[Principal, Depends(writer)]
 
+# multipart form fields of POST /documents
+UploadField = Annotated[UploadFile, File()]
+VisibilityField = Annotated[Visibility | None, Form()]
+ReplaceField = Annotated[bool, Form()]
+PriorityField = Annotated[int, Form(ge=-10, le=10)]
+
+_ERRORS: list[tuple[type[Exception], int]] = [   # first match wins: subclasses before their bases
+    (UploadTooLarge, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE),
+    (UnsupportedFileType, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE),
+    (FileExistsError, status.HTTP_409_CONFLICT),
+    (SourceFileError, status.HTTP_409_CONFLICT),
+    (LookupError, status.HTTP_404_NOT_FOUND),
+    (PermissionError, status.HTTP_403_FORBIDDEN),
+    (ValueError, status.HTTP_400_BAD_REQUEST),
+]
+
+
+def _http_error(e: Exception) -> HTTPException:
+    code = next(c for t, c in _ERRORS if isinstance(e, t))
+    return HTTPException(code, str(e))
+
+
+_HANDLED = tuple(t for t, _ in _ERRORS)
+
+
+def _document_out(d: DocumentRecord, subject_id: str) -> dict[str, Any]:
+    return {"id": d.id, "file_name": d.file_name, "owner_id": d.owner_id, "visibility": d.visibility,
+            "status": d.status, "error": d.error, "updated_at": d.updated_at, "own": d.owner_id == subject_id}
+
 router = APIRouter()
 
 
@@ -91,11 +127,45 @@ def health(services: Services) -> dict[str, Any]:
 @router.get("/documents")
 def documents(p: Reader, services: Services) -> dict[str, Any]:
     docs = list_visible_documents(services.ingestion, p.subject.id)
-    return {"documents": [
-        {"id": d.id, "file_name": d.file_name, "owner_id": d.owner_id, "visibility": d.visibility,
-         "status": d.status, "error": d.error, "updated_at": d.updated_at, "own": d.owner_id == p.subject.id}
-        for d in docs
-    ]}
+    return {"documents": [_document_out(d, p.subject.id) for d in docs]}
+
+
+@router.post("/documents", status_code=status.HTTP_202_ACCEPTED)
+def upload_document(p: Writer, conn: Conn, services: Services, file: UploadField,
+                    visibility: VisibilityField = None, replace: ReplaceField = False,
+                    priority: PriorityField = 0) -> dict[str, Any]:
+    """Store one file for the subject as a `pending` document and queue a job that parses and indexes it."""
+    try:
+        doc = save_upload(services.ingestion, p.subject.id, p.actor.id, file.filename or "", file.file,
+                          visibility, replace, services.max_upload_bytes)
+    except _HANDLED as e:
+        raise _http_error(e) from None
+    job_id = jobs.enqueue(conn, p.actor.id, p.subject.id, {"files": [doc.file_name]}, priority)
+    if services.worker is not None:
+        services.worker.notify()
+    return {"job_id": job_id, "status": "queued", "document": _document_out(doc, p.subject.id)}
+
+
+@router.patch("/documents/{document_id}")
+def update_document(document_id: str, req: DocumentPatch, p: Writer, services: Services) -> dict[str, Any]:
+    try:
+        doc = set_visibility(services.ingestion, document_id, req.visibility, p.subject.id, p.actor.id)
+    except _HANDLED as e:
+        raise _http_error(e) from None
+    if services.worker is not None:
+        services.worker.request_sync()
+    return _document_out(doc, p.subject.id)
+
+
+@router.delete("/documents/{document_id}")
+def remove_document(document_id: str, p: Writer, services: Services) -> dict[str, Any]:
+    try:
+        doc, removed = delete_document(services.ingestion, document_id, p.subject.id, p.actor.id)
+    except _HANDLED as e:
+        raise _http_error(e) from None
+    if services.worker is not None:
+        services.worker.request_sync()
+    return {"id": doc.id, "status": doc.status, "source_removed": removed}
 
 
 @router.post("/retrieve")
